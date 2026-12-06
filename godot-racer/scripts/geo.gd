@@ -86,3 +86,38 @@ static func box(size: Vector3, material: Material, pos := Vector3.ZERO) -> MeshI
 	var b := BoxMesh.new()
 	b.size = size
 	return mesh_node(b, material, pos)
+
+
+## PBR material from the Poly Haven texture set res://assets/tex/NAME_{albedo,normal,rough}.jpg (CC0).
+static func pbr(name: String, tint := Color.WHITE, normal_strength := 1.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	var base := "res://assets/tex/%s_" % name
+	m.albedo_texture = load(base + "albedo.jpg")
+	m.albedo_color = tint
+	m.normal_enabled = true
+	m.normal_texture = load(base + "normal.jpg")
+	m.normal_scale = normal_strength
+	m.roughness_texture = load(base + "rough.jpg")
+	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	m.roughness = 1.0
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return m
+
+
+## Collects every mesh in an imported model scene (with its node transform baked in as the 2nd item).
+static func model_meshes(path: String) -> Array:
+	var out := []
+	var root: Node = load(path).instantiate()
+	_collect(root, Transform3D(), out)
+	root.free()
+	return out
+
+
+static func _collect(n: Node, xf: Transform3D, out: Array) -> void:
+	var t := xf
+	if n is Node3D:
+		t = xf * (n as Node3D).transform
+	if n is MeshInstance3D:
+		out.append([(n as MeshInstance3D).mesh, t])
+	for c in n.get_children():
+		_collect(c, t, out)

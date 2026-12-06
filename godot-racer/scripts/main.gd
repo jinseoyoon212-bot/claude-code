@@ -27,6 +27,7 @@ var mobile := false
 var autotest := false
 var autotest_log_timer := 0.0
 var shot_prefix := ""
+const SUN_DIR := Vector3(0.372, 0.743, -0.556)
 var shot_times: Array[float] = [9.0, 12.0, 16.0, 26.0]
 
 
@@ -96,14 +97,13 @@ func _setup_input() -> void:
 
 
 func _setup_environment() -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.22, 0.42, 0.78)
-	sky_mat.sky_horizon_color = Color(0.66, 0.76, 0.88)
-	sky_mat.ground_horizon_color = Color(0.66, 0.76, 0.88)
-	sky_mat.ground_bottom_color = Color(0.18, 0.22, 0.14)
-	sky_mat.sun_angle_max = 20.0
+	# Poly Haven "Kloofendal 48d Partly Cloudy (Pure Sky)" HDRI, CC0
+	var sky_mat := PanoramaSkyMaterial.new()
+	sky_mat.panorama = load("res://assets/sky/sky_2k.hdr")
+	sky_mat.energy_multiplier = 1.0
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_128 if mobile else Sky.RADIANCE_SIZE_256
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
@@ -115,8 +115,8 @@ func _setup_environment() -> void:
 	env.glow_intensity = 0.4
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.68, 0.76, 0.88)
-	env.fog_density = 0.0006
-	env.fog_aerial_perspective = 0.6
+	env.fog_density = 0.0002
+	env.fog_aerial_perspective = 0.35
 	env.fog_sky_affect = 0.2
 	if not mobile:
 		env.ssao_enabled = true
@@ -128,8 +128,11 @@ func _setup_environment() -> void:
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-42, 35, 0)
-	sun.light_energy = 1.4
+	# aligned with the sun in the HDRI (u = 0.594, elevation 48 deg)
+	sun.basis = Basis.looking_at(-SUN_DIR, Vector3.UP)
+	sun.light_energy = 1.6
+	sun.light_color = Color(1.0, 0.96, 0.9)
+	sun.light_angular_distance = 0.6
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 120.0 if mobile else 300.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if mobile else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -284,8 +287,9 @@ func _process(dt: float) -> void:
 		camera.fov = lerpf(70.0, 86.0, clampf(player.speed_kmh() / 280.0, 0.0, 1.0))
 	else:
 		cam_pos = target
-		camera.global_transform = Transform3D(t.basis, t * Vector3(0, 0.62, -0.6))
-		camera.fov = 78.0
+		# cockpit view from the central driving seat
+		camera.global_transform = Transform3D(t.basis * Basis(Vector3.RIGHT, deg_to_rad(-3.0)), t * CarModel.COCKPIT_EYE)
+		camera.fov = 58.0
 
 
 # ------------------------------------------------------------ headless self-test

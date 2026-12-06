@@ -25,7 +25,7 @@ var count := 0
 func build(mobile: bool) -> void:
 	_sample_centre_line()
 	_build_surfaces(mobile)
-	_build_scenery()
+	_build_scenery(mobile)
 
 
 # ------------------------------------------------------------ centre line
@@ -167,7 +167,6 @@ func _add_surface(mesh: ArrayMesh, material: Material, collide: bool, offroad: b
 
 
 func _build_surfaces(mobile: bool) -> void:
-	var tex := 256 if mobile else 512
 	var up := Vector3.UP
 
 	var asphalt := Geo.new_st()
@@ -213,12 +212,7 @@ func _build_surfaces(mobile: bool) -> void:
 			Geo.quad_c(lines, o, o + rights[0] * cw, o + rights[0] * cw + dirs[0] * 0.5, o + dirs[0] * 0.5, up, Color.WHITE)
 
 	asphalt.generate_tangents()
-	var asphalt_mat := StandardMaterial3D.new()
-	asphalt_mat.albedo_texture = Geo.noise_tex(0.06, Color(0.055, 0.055, 0.06), Color(0.15, 0.15, 0.155), false, tex, 3)
-	asphalt_mat.roughness = 0.9
-	asphalt_mat.normal_enabled = true
-	asphalt_mat.normal_texture = Geo.noise_tex(0.35, Color.BLACK, Color.WHITE, true, tex, 4)
-	asphalt_mat.normal_scale = 0.5
+	var asphalt_mat := Geo.pbr("asphalt_track", Color(0.82, 0.82, 0.84))
 	_add_surface(asphalt.commit(), asphalt_mat, true, false)
 
 	var line_mat := Geo.mat(Color(0.85, 0.85, 0.85), 0.7)
@@ -230,28 +224,28 @@ func _build_surfaces(mobile: bool) -> void:
 	_add_surface(curbs.commit(), curb_mat, true, false)
 
 	runoff.generate_tangents()
-	var gravel := StandardMaterial3D.new()
-	gravel.albedo_texture = Geo.noise_tex(0.25, Color(0.36, 0.31, 0.24), Color(0.6, 0.55, 0.46), false, tex, 7, true)
-	gravel.roughness = 1.0
-	gravel.normal_enabled = true
-	gravel.normal_texture = Geo.noise_tex(0.25, Color.BLACK, Color.WHITE, true, tex, 7, true)
+	var gravel := Geo.pbr("gravelly_sand", Color(0.95, 0.9, 0.85))
 	_add_surface(runoff.commit(), gravel, true, true)
 
 	walls.generate_tangents()
-	var concrete := StandardMaterial3D.new()
-	concrete.albedo_texture = Geo.noise_tex(0.08, Color(0.5, 0.5, 0.49), Color(0.72, 0.72, 0.7), false, tex, 9)
-	concrete.roughness = 0.95
+	var concrete := Geo.pbr("rough_concrete")
 	_add_surface(walls.commit(), concrete, true, false)
 
 	# Grass ground (world triplanar texture) + collision
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(6000, 6000)
-	var grass := StandardMaterial3D.new()
-	grass.albedo_texture = Geo.noise_tex(0.02, Color(0.05, 0.13, 0.03), Color(0.16, 0.26, 0.06), false, tex, 11)
+	var grass := Geo.pbr("leafy_grass", Color(0.85, 0.92, 0.8))
 	grass.uv1_triplanar = true
 	grass.uv1_world_triplanar = true
-	grass.uv1_scale = Vector3(0.12, 0.12, 0.12)
-	grass.roughness = 1.0
+	grass.uv1_scale = Vector3(0.3, 0.3, 0.3)
+	# large-scale colour variation so the 3 m texture tile does not read as a pattern
+	grass.detail_enabled = true
+	grass.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+	grass.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
+	grass.uv2_triplanar = true
+	grass.uv2_world_triplanar = true
+	grass.uv2_scale = Vector3(0.004, 0.004, 0.004)
+	grass.detail_albedo = Geo.noise_tex(0.9, Color(0.62, 0.6, 0.5), Color(1, 1, 1), false, 256, 11)
 	var ground := MeshInstance3D.new()
 	ground.mesh = plane
 	ground.material_override = grass
@@ -270,55 +264,17 @@ func _build_surfaces(mobile: bool) -> void:
 
 # ------------------------------------------------------------ scenery
 
-func _build_scenery() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1337
-	var trunk_xf: Array[Transform3D] = []
-	var leaf_xf: Array[Transform3D] = []
-	var clear := HALF + WALL_OFFSET + 8.0
-	for k in 1800:
-		var p := Vector3(rng.randf_range(-300, 760), 0, rng.randf_range(-200, 980))
-		var near := false
-		for i in range(0, count, 4):
-			if Vector2(pts[i].x - p.x, pts[i].z - p.z).length_squared() < clear * clear:
-				near = true
-				break
-		if near:
-			continue
-		var s := rng.randf_range(0.8, 1.5)
-		trunk_xf.append(Transform3D(Basis().scaled(Vector3(s, s, s)), p + Vector3(0, 1.5 * s, 0)))
-		leaf_xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.3), s)), p + Vector3(0, 5.5 * s, 0)))
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.18
-	trunk.bottom_radius = 0.28
-	trunk.height = 3.0
-	trunk.radial_segments = 8
-	var leaves := CylinderMesh.new()
-	leaves.top_radius = 0.0
-	leaves.bottom_radius = 2.4
-	leaves.height = 7.0
-	leaves.radial_segments = 10
-	_multimesh(trunk, Geo.mat(Color(0.2, 0.12, 0.06), 1.0), trunk_xf)
-	_multimesh(leaves, Geo.mat(Color(0.05, 0.16, 0.05), 0.95), leaf_xf)
-
-	# Distant mountains for a horizon
-	var mountain_mat := Geo.mat(Color(0.22, 0.27, 0.2), 1.0)
-	var mrng := RandomNumberGenerator.new()
-	mrng.seed = 7
-	for k in 16:
-		var a := TAU * k / 16.0 + mrng.randf() * 0.3
-		var r := mrng.randf_range(1900, 2600)
-		var m := CylinderMesh.new()
-		m.top_radius = mrng.randf_range(10, 60)
-		m.bottom_radius = mrng.randf_range(450, 800)
-		m.height = mrng.randf_range(160, 380)
-		m.radial_segments = 9
-		var mi := Geo.mesh_node(m, mountain_mat, Vector3(200 + cos(a) * r, m.height * 0.5 - 10.0, 390 + sin(a) * r))
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mi)
+func _build_scenery(mobile: bool) -> void:
+	_build_trees(mobile)
+	_build_horizon()
+	_build_tyre_walls()
+	_build_rocks_and_shrubs(mobile)
 
 	# Grandstands on the left of the main straight, gantry over the start line
-	var stand_mat := Geo.mat(Color(0.42, 0.43, 0.46), 0.8)
+	var stand_mat := Geo.pbr("rough_concrete", Color(0.8, 0.8, 0.82))
+	stand_mat.uv1_triplanar = true
+	stand_mat.uv1_world_triplanar = true
+	stand_mat.uv1_scale = Vector3(0.25, 0.25, 0.25)
 	var roof_mat := Geo.mat(Color(0.12, 0.2, 0.45), 0.5, 0.3)
 	for d: float in [30.0, 60.0, 90.0, 120.0]:
 		var c := pos_at(d)
@@ -344,7 +300,189 @@ func _build_scenery() -> void:
 	add_child(beam)
 
 
-func _multimesh(mesh: Mesh, material: Material, xfs: Array[Transform3D]) -> void:
+func _near_track(p: Vector3, clear: float) -> bool:
+	for i in range(0, count, 3):
+		if Vector2(pts[i].x - p.x, pts[i].z - p.z).length_squared() < clear * clear:
+			return true
+	return false
+
+
+## Trees: side-on impostors baked from Poly Haven models (tools/bake_trees.gd), drawn as Y-axis billboards.
+func _build_trees(mobile: bool) -> void:
+	# [texture, min height, max height, share]
+	var kinds := [["jacaranda", 11.0, 19.0, 0.45], ["fir_0", 9.0, 14.0, 0.25], ["fir_1", 6.5, 10.0, 0.18], ["fir_2", 4.5, 7.0, 0.12]]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1337
+	var xfs: Array = [[], [], [], []]
+	var clear := HALF + WALL_OFFSET + 7.0
+	var target := 1400 if mobile else 3200
+	var placed := 0
+	var tries := 0
+	while placed < target and tries < target * 6:
+		tries += 1
+		var p := Vector3(rng.randf_range(-420, 880), 0, rng.randf_range(-320, 1100))
+		if _near_track(p, clear):
+			continue
+		# clumps: thin out trees where a low-frequency pattern says "meadow"
+		if sin(p.x * 0.013) * cos(p.z * 0.011) + sin((p.x + p.z) * 0.004) < -0.35 and rng.randf() < 0.85:
+			continue
+		var r := rng.randf()
+		var k := 0
+		var acc := 0.0
+		for j in kinds.size():
+			acc += kinds[j][3]
+			if r <= acc:
+				k = j
+				break
+		var h := rng.randf_range(kinds[k][1], kinds[k][2])
+		var w := h * (1.0 + rng.randf_range(-0.12, 0.12))
+		(xfs[k] as Array).append(Transform3D(Basis().scaled(Vector3(w, h, w)), p - Vector3(0, 0.15, 0)))
+		placed += 1
+	for j in kinds.size():
+		var tex: Texture2D = load("res://assets/trees/%s.png" % kinds[j][0])
+		var quad := QuadMesh.new()
+		quad.size = Vector2(float(tex.get_width()) / tex.get_height(), 1.0)
+		quad.center_offset = Vector3(0, 0.5, 0)
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = tex
+		m.albedo_color = Color(0.92, 0.95, 0.9)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		m.alpha_scissor_threshold = 0.45
+		m.alpha_antialiasing_mode = BaseMaterial3D.ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+		m.billboard_keep_scale = true
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.roughness = 1.0
+		m.backlight_enabled = true
+		m.backlight = Color(0.25, 0.3, 0.15)
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		var arr: Array[Transform3D] = []
+		arr.assign(xfs[j])
+		var mmi := _multimesh(quad, m, arr)
+		mmi.visibility_range_end = 900.0 if mobile else 1600.0
+
+
+## Rolling hills ring on the horizon, noise heightfield coloured from meadow green to rock.
+func _build_horizon() -> void:
+	var noise := FastNoiseLite.new()
+	noise.seed = 99
+	noise.frequency = 0.0016
+	noise.fractal_octaves = 5
+	var centre := Vector3(200, 0, 390)
+	var seg := 288
+	var rings: Array[float] = [900.0, 1100.0, 1350.0, 1650.0, 2000.0, 2400.0, 2850.0]
+	var grid := []
+	for ri in rings.size():
+		var row := []
+		var env := smoothstep(rings[0], 2100.0, rings[ri])
+		for k in seg:
+			var a := TAU * k / seg
+			var p := centre + Vector3(cos(a), 0, sin(a)) * rings[ri]
+			var n := noise.get_noise_2d(p.x, p.z) * 0.5 + 0.5
+			p.y = -4.0 + env * (60.0 + 360.0 * n * n)
+			row.append(p)
+		grid.append(row)
+	var st := Geo.new_st()
+	for ri in rings.size() - 1:
+		for k in seg:
+			var k2 := (k + 1) % seg
+			var a: Vector3 = grid[ri][k]
+			var b: Vector3 = grid[ri][k2]
+			var c: Vector3 = grid[ri + 1][k2]
+			var d: Vector3 = grid[ri + 1][k]
+			for v: Vector3 in [a, b, c, a, c, d]:
+				var t := clampf((v.y - 40.0) / 280.0, 0.0, 1.0)
+				st.set_color(Color(0.16, 0.24, 0.09).lerp(Color(0.33, 0.33, 0.3), t))
+				st.add_vertex(v)
+	st.generate_normals()
+	var mesh := st.commit()
+	var m := Geo.mat(Color.WHITE, 1.0)
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := Geo.mesh_node(mesh, m)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+## Stacked tyre barriers (Poly Haven "old_tyre", CC0) on the outside of every real corner.
+func _build_tyre_walls() -> void:
+	var tyre: Array = Geo.model_meshes("res://assets/models/old_tyre/old_tyre_1k.gltf")[0]
+	var xfs: Array[Transform3D] = []
+	var body := StaticBody3D.new()
+	add_child(body)
+	var lay := Basis(Vector3.RIGHT, PI / 2)  # lie flat
+	var off := HALF + WALL_OFFSET - 0.32
+	var i := 0
+	while i < count:
+		var a := dirs[(i - 6 + count) % count]
+		var b := dirs[(i + 6) % count]
+		var turn := a.cross(b).y
+		if absf(turn) < 0.16:
+			i += 1
+			continue
+		var s := 1.0 if turn > 0.0 else -1.0  # outside of the corner
+		var p := _p(i, s * off, 0.0)
+		var basis := Basis.looking_at(dirs[i], Vector3.UP)
+		for row in 2:
+			for lvl in 4:
+				var o := p + dirs[i] * (row * 0.6 - 0.3) + Vector3(0, 0.083 + lvl * 0.165, 0)
+				xfs.append(Transform3D(basis * lay.rotated(Vector3.UP, i * 1.3 + lvl), o))
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(0.62, 0.7, 1.25)
+		cs.shape = box
+		cs.transform = Transform3D(basis, p + Vector3(0, 0.35, 0))
+		body.add_child(cs)
+		i += 1  # one 1.2 m pair of stacks per 2 m sample
+	var mmi := _multimesh(tyre[0], null, xfs)
+	mmi.visibility_range_end = 450.0
+
+
+## Mossy rocks and shrubs (Poly Haven, CC0) scattered beyond the walls.
+func _build_rocks_and_shrubs(mobile: bool) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var rocks := Geo.model_meshes("res://assets/models/rock_moss_set_01/rock_moss_set_01_1k.gltf")
+	var per_rock: Array = []
+	for r in rocks:
+		per_rock.append([] as Array[Transform3D])
+	for k in (90 if mobile else 220):
+		var p := Vector3(rng.randf_range(-350, 800), 0, rng.randf_range(-250, 1030))
+		if _near_track(p, HALF + WALL_OFFSET + 3.0):
+			continue
+		var sc := rng.randf_range(0.4, 2.2)
+		var j := rng.randi() % rocks.size()
+		(per_rock[j] as Array).append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), p - Vector3(0, 0.2 * sc, 0)))
+	for j in rocks.size():
+		var mmi := _multimesh(rocks[j][0], null, per_rock[j])
+		mmi.visibility_range_end = 600.0
+
+	var shrubs := Geo.model_meshes("res://assets/models/shrub_03/shrub_03_1k.gltf")
+	var per_shrub: Array = []
+	for r in shrubs:
+		per_shrub.append([] as Array[Transform3D])
+	var n := 0
+	var tries := 0
+	var target := 600 if mobile else 1800
+	while n < target and tries < target * 4:
+		tries += 1
+		# shrubs hug the outside of the walls, where the camera actually sees them
+		var i := rng.randi() % count
+		var side := -1.0 if rng.randf() < 0.5 else 1.0
+		var p := _p(i, side * (HALF + WALL_OFFSET + rng.randf_range(1.5, 40.0)), 0.0) + Vector3(rng.randf_range(-2, 2), 0, rng.randf_range(-2, 2))
+		if _near_track(p, HALF + WALL_OFFSET + 1.0):
+			continue
+		var sc := rng.randf_range(2.5, 6.0)
+		var j := rng.randi() % shrubs.size()
+		(per_shrub[j] as Array).append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), p))
+		n += 1
+	for j in shrubs.size():
+		var mmi := _multimesh(shrubs[j][0], null, per_shrub[j])
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 350.0
+
+
+func _multimesh(mesh: Mesh, material: Material, xfs: Array[Transform3D]) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh
@@ -353,5 +491,7 @@ func _multimesh(mesh: Mesh, material: Material, xfs: Array[Transform3D]) -> void
 		mm.set_instance_transform(i, xfs[i])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
-	mmi.material_override = material
+	if material:
+		mmi.material_override = material
 	add_child(mmi)
+	return mmi

@@ -20,8 +20,8 @@ const TORQUE_NM := [200.0, 260.0, 340.0, 420.0, 480.0, 520.0, 515.0, 480.0, 430.
 var mass_kg := 1450.0
 var drag_area := 0.68
 var lift_area := 0.9
-var wheel_radius := 0.34
-var wheel_inertia := 1.6
+var wheel_radius := 0.38
+var wheel_inertia := 1.9
 var tire_grip := 1.15
 var rolling_resistance := 0.013
 var susp_rest := 0.32
@@ -46,7 +46,7 @@ var upshift_rpm := 7200.0
 var downshift_rpm := 3400.0
 var gear_ratios: Array[float] = [3.25, 2.2, 1.65, 1.3, 1.06, 0.87]
 var reverse_ratio := 3.3
-var final_drive := 3.6
+var final_drive := 4.0
 var efficiency := 0.86
 var shift_time := 0.18
 
@@ -125,6 +125,8 @@ var first_frame := true
 var pending_teleport := false
 var teleport_xf := Transform3D()
 var tail_material: StandardMaterial3D
+var steering_wheel: Node3D
+var steering_wheel_basis := Basis()
 var smoke: Array[CPUParticles3D] = []
 
 
@@ -143,21 +145,22 @@ func _ready() -> void:
 	pm.bounce = 0.05
 	physics_material_override = pm
 
-	var cs := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(1.80, 0.60, 4.40)
-	cs.shape = box
-	add_child(cs)
+	# lower body + cabin collision, sized to the model
+	for box_def: Array in [[Vector3(2.05, 0.62, 4.25), Vector3(0, -0.29, -0.17)], [Vector3(1.6, 0.45, 1.85), Vector3(0, 0.12, -0.38)]]:
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = box_def[0]
+		cs.shape = box
+		cs.position = box_def[1]
+		add_child(cs)
 
-	var body := CarBody.build(body_color)
-	add_child(body.root)
-	tail_material = body.tail_material
+	var model := CarModel.build(body_color, is_player)
+	add_child(model.root)
+	tail_material = model.brake_material
+	steering_wheel = model.steering
+	steering_wheel_basis = model.steering_basis
 
-	var tire_mat := Geo.mat(Color(0.03, 0.03, 0.03), 0.9)
-	var rim_mat := Geo.mat(Color(0.75, 0.75, 0.78), 0.2, 0.95)
-	var spoke_mat := Geo.mat(Color(0.25, 0.25, 0.27), 0.3, 0.9)
-	var caliper_mat := Geo.mat(Color(0.8, 0.08, 0.05), 0.4, 0.3)
-	var mounts := [Vector3(-0.80, -0.06, -1.35), Vector3(0.80, -0.06, -1.35), Vector3(-0.80, -0.06, 1.30), Vector3(0.80, -0.06, 1.30)]
+	var mounts := [Vector3(-0.975, -0.06, -1.40), Vector3(0.975, -0.06, -1.40), Vector3(-0.98, -0.06, 1.40), Vector3(0.98, -0.06, 1.40)]
 	for i in 4:
 		var w := Wheel.new()
 		w.mount = mounts[i]
@@ -169,29 +172,7 @@ func _ready() -> void:
 		add_child(w.visual)
 		w.spinner = Node3D.new()
 		w.visual.add_child(w.spinner)
-		var tire := CylinderMesh.new()
-		tire.top_radius = wheel_radius
-		tire.bottom_radius = wheel_radius
-		tire.height = 0.25
-		tire.radial_segments = 28
-		var tmi := Geo.mesh_node(tire, tire_mat)
-		tmi.rotation.z = PI / 2
-		w.spinner.add_child(tmi)
-		var rim := CylinderMesh.new()
-		rim.top_radius = 0.22
-		rim.bottom_radius = 0.22
-		rim.height = 0.255
-		rim.radial_segments = 24
-		var rmi := Geo.mesh_node(rim, rim_mat)
-		rmi.rotation.z = PI / 2
-		w.spinner.add_child(rmi)
-		for k in 5:
-			var spoke := Geo.box(Vector3(0.27, 0.40, 0.05), spoke_mat)
-			spoke.rotation.x = k * TAU / 5.0
-			w.spinner.add_child(spoke)
-		var side := -1.0 if i % 2 == 0 else 1.0
-		var caliper := Geo.box(Vector3(0.06, 0.14, 0.18), caliper_mat, Vector3(-side * 0.09, 0.12, 0.0))
-		w.visual.add_child(caliper)
+		w.spinner.add_child(model.wheels[i])
 		wheels.append(w)
 		if not w.front:
 			smoke.append(_make_smoke(w.visual))
@@ -581,9 +562,12 @@ func _update_visuals(dt: float) -> void:
 			w.marking = false
 	for i in smoke.size():
 		smoke[i].emitting = wheels[2 + i].grounded and wheels[2 + i].skid > 0.45
+	if steering_wheel:
+		# ~9:1 steering ratio; rotation about the column axis (local Y)
+		steering_wheel.basis = steering_wheel_basis * Basis(Vector3.UP, -deg_to_rad(steer_angle) * 9.0)
 	if tail_material:
 		var braking := brake_cmd > 0.05 and not input_locked
-		tail_material.emission_energy_multiplier = 6.0 if braking else 1.0
+		tail_material.emission_energy_multiplier = 8.0 if braking else 1.2
 
 
 func _update_recovery(dt: float) -> void:

@@ -53,6 +53,10 @@ func setup(p_game: Node) -> void:
 	finish_panel.visible = false
 	root.add_child(finish_panel)
 	finish_label = _label(finish_panel, 44, HORIZONTAL_ALIGNMENT_CENTER)
+	var credit := _label(finish_panel, 17, HORIZONTAL_ALIGNMENT_CENTER, Color(1, 1, 1, 0.6))
+	credit.text = "Car model: CarConcept (Khronos glTF Sample Assets) - CC-BY 4.0   |   Sky, textures, props: Poly Haven - CC0"
+	credit.position = Vector2(0, 368)
+	credit.size = Vector2(860, 26)
 
 	help_label = _label(root, 22, HORIZONTAL_ALIGNMENT_LEFT, Color(1, 1, 1, 0.85))
 	help_label.text = "W/Up: Gas   S/Down: Brake / Reverse   A,D / Left,Right: Steer   Space: Handbrake   C: Camera   R: Reset   T: Traction control   Esc: Quit"
