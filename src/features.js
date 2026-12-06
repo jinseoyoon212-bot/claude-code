@@ -55,13 +55,13 @@ export const latestTitle = () => {
 
 // ───────────── 일일 미션 ─────────────
 const MISSION_POOL = [
-  { id: 'play3', emoji: '🎯', name: '게임 3판 플레이', goal: 3, xp: 30, value: (d) => d.plays },
-  { id: 'time15', emoji: '⏱️', name: '15분 플레이', goal: 15, unit: '분', xp: 40, value: (d) => Math.floor(d.seconds / 60) },
-  { id: 'new2', emoji: '✨', name: '처음 해보는 게임 2개', goal: 2, xp: 30, value: (d) => d.newGames },
-  { id: 'cats3', emoji: '🌈', name: '3가지 카테고리 플레이', goal: 3, xp: 40, value: (d) => d.cats.length },
-  { id: 'fav1', emoji: '💖', name: '즐겨찾기 1개 추가', goal: 1, xp: 15, value: (d) => d.favs },
-  { id: 'rate2', emoji: '👍', name: '게임 2개 평가', goal: 2, xp: 20, value: (d) => d.rates },
-  { id: 'play5', emoji: '🚀', name: '게임 5판 플레이', goal: 5, xp: 50, value: (d) => d.plays },
+  { id: 'play3', ic: 'sports_esports', name: '게임 3판 플레이', goal: 3, xp: 30, value: (d) => d.plays },
+  { id: 'time15', ic: 'timer', name: '15분 플레이', goal: 15, unit: '분', xp: 40, value: (d) => Math.floor(d.seconds / 60) },
+  { id: 'new2', ic: 'kid_star', name: '처음 해보는 게임 2개', goal: 2, xp: 30, value: (d) => d.newGames },
+  { id: 'cats3', ic: 'category', name: '3가지 카테고리 플레이', goal: 3, xp: 40, value: (d) => d.cats.length },
+  { id: 'fav1', ic: 'favorite', name: '즐겨찾기 1개 추가', goal: 1, xp: 15, value: (d) => d.favs },
+  { id: 'rate2', ic: 'thumb_up', name: '게임 2개 평가', goal: 2, xp: 20, value: (d) => d.rates },
+  { id: 'play5', ic: 'rocket_launch', name: '게임 5판 플레이', goal: 5, xp: 50, value: (d) => d.plays },
 ];
 export function todaysMissions() {
   let seed = [...today()].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0;

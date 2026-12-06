@@ -4,11 +4,11 @@ import { catalog, loadCatalog, refreshCatalog, dailyPicks, search, catLabel } fr
 import * as cloud from './cloud.js';
 import { buildSrcdoc, inspectZip, makeThumb } from './offline.js';
 import * as F from './features.js';
-import { $, $$, esc, num, fmtTime, ICON, ACCENTS, applyTheme, sfx, haptic, toast, achievementToast, openSheet, pushOverlay, closeTop, dropOverlays, overlayCount, confetti, installInteractions } from './ui.js';
+import { $, $$, esc, num, fmtTime, icon, ICON, ACCENTS, applyTheme, sfx, haptic, toast, achievementToast, openSheet, pushOverlay, closeTop, dropOverlays, overlayCount, confetti, installInteractions } from './ui.js';
 
 const view = $('#view');
-const CAT_EMOJI = { Puzzle: '🧩', Arcade: '👾', Hypercasual: '🎈', Girls: '💄', Racing: '🏎️', Adventure: '🗺️', Shooting: '🎯', Action: '⚔️', Sports: '🏀', Clicker: '👆', Boys: '🥊', Multiplayer: '👥', Stickman: '🕴️', '3D': '🧊', Cooking: '🍳', Soccer: '⚽', 'Baby Hazel': '👶', Bejeweled: '💎', '2 Player': '🎮', '.IO': '🌐', AI: '🤖', Other: '🎲' };
-const catEmoji = (c) => CAT_EMOJI[c] || '🎲';
+const CAT_ICON = { Puzzle: 'extension', Arcade: 'videogame_asset', Hypercasual: 'toys', Girls: 'checkroom', Racing: 'sports_motorsports', Adventure: 'explore', Shooting: 'target', Action: 'swords', Sports: 'sports_basketball', Clicker: 'touch_app', Boys: 'sports_mma', Multiplayer: 'groups', Stickman: 'accessibility_new', '3D': 'view_in_ar', Cooking: 'skillet', Soccer: 'sports_soccer', 'Baby Hazel': 'child_care', Bejeweled: 'diamond', '2 Player': 'stadia_controller', '.IO': 'language', AI: 'smart_toy', Other: 'casino' };
+const catEmoji = (c) => icon(CAT_ICON[c] || 'casino');
 const catHue = (c) => [...c].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 360, 7);
 const AVATAR_EMOJI = ['😎', '🦊', '🐱', '🐼', '🐸', '🦄', '🐙', '👾', '🤖', '👻', '🐯', '🐧', '🦖', '🍕', '🚀', '⚡'];
 const AVATAR_COLORS = [['#7c5cff', '#ec4899'], ['#f97316', '#facc15'], ['#10b981', '#22d3ee'], ['#3b82f6', '#a855f7'], ['#ef4444', '#f472b6'], ['#0f172a', '#475569']];
@@ -50,7 +50,7 @@ function cardHTML(g, variant = 'wide', i = 0, extra = '') {
   const st = state.stats[g.key];
   const img = g.thumb ? `<img src="${esc(g.thumb)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />` : `<div class="placeholder-thumb">${esc((g.title[0] || '?').toUpperCase())}</div>`;
   const badges = (g.offline ? '<span class="badge offline">오프라인</span>' : newKeys.has(g.key) ? '<span class="badge new">NEW</span>' : '')
-    + (fav ? '<span class="badge fav">♥</span>' : '')
+    + (fav ? `<span class="badge fav">${icon('favorite')}</span>` : '')
     + (st && variant === 'square' ? `<span class="badge played">${fmtTime(st.seconds)}</span>` : '');
   const inner = `<div class="thumb">${badges}${img}<span class="play-hint">${ICON.play}</span></div><div class="name">${esc(g.title)}</div>${variant === 'wide' || variant === 'grid-card' ? `<div class="cat">${catEmoji(g.category)} ${esc(catLabel(g.category))}</div>` : ''}`;
   if (variant === 'rank') return `<a class="card rank-card press" data-game="${esc(g.key)}" style="--i:${i}"><span class="big-num">${extra}</span><div>${inner}</div></a>`;
@@ -68,7 +68,7 @@ function rowHTML(title, games, { href, sub, variant = 'wide', emoji = '', rank =
 function infiniteGrid(container, list, emptyHTML) {
   container._io?.disconnect();
   container.innerHTML = '';
-  if (!list.length) { container.innerHTML = emptyHTML || emptyBox('🔍', '결과가 없어요', '다른 검색어나 카테고리를 골라 보세요.'); return; }
+  if (!list.length) { container.innerHTML = emptyHTML || emptyBox(`${icon('search')}`, '결과가 없어요', '다른 검색어나 카테고리를 골라 보세요.'); return; }
   const grid = document.createElement('div'); grid.className = 'grid';
   const sentinel = document.createElement('div'); sentinel.className = 'sentinel';
   container.append(grid, sentinel);
@@ -107,87 +107,100 @@ async function afterProgress(beforeLevel, ctx) {
   const got = await F.checkAchievements(ctx);
   got.forEach((a, i) => setTimeout(() => achievementToast(a), 600 + i * 1400));
   const t = totals();
-  if (t.level > beforeLevel) setTimeout(() => { confetti(); sfx.success(); toast(`레벨 업! Lv.${t.level}`, 2800, { icon: '🎉' }); }, 200);
+  if (t.level > beforeLevel) setTimeout(() => { confetti(); sfx.success(); toast(`레벨 업! Lv.${t.level}`, 2800, { icon: 'celebration' }); }, 200);
   const ready = F.todaysMissions().filter((m) => m.done && !m.claimed);
   if (ready.length) $('#btn-bell .dot').hidden = false;
   cloud.pushXP(t.xp, profileInfo()).catch(() => {});
   updateChrome();
 }
 
-// ───────────── 게임 상세 시트 ─────────────
-async function openGame(key) {
+// ───────────── 게임 화면 (팝업이 아닌 독립 화면: #/game?k=...) ─────────────
+function openGame(key) { location.hash = `#/game?k=${encodeURIComponent(key)}`; }
+function goBack() { if (navDepth > 0) history.back(); else location.hash = '#/home'; }
+
+function renderGame(params) {
+  const key = params.get('k') || '';
   const g = getGame(key);
-  if (!g) return toast('게임을 찾을 수 없어요.');
+  if (!g) { view.innerHTML = emptyBox(icon('search'), '게임을 찾을 수 없어요', '목록에서 삭제되었을 수 있어요.', '<a class="btn press" href="#/home">홈으로</a>'); return; }
   const st = state.stats[key];
   const fav = state.favorites.includes(key);
   const r = state.ratings[key] || 0;
   const inColl = state.collections.some((c) => c.keys.includes(key));
-  const hero = g.thumb ? `<img src="${esc(g.thumb)}" alt="" referrerpolicy="no-referrer" />` : `<div class="placeholder-thumb">${esc(g.title[0] || '?')}</div>`;
-  const tags = g.tags && !g.offline ? g.tags.split(',').map((t) => t.trim()).filter((t) => t && !/^html5?$|^mobile$/i.test(t)).slice(0, 6) : [];
-  openSheet(`
-    <div class="hero-img">${hero}<button class="big-play press" id="g-big" aria-label="플레이">${ICON.play}</button></div>
-    <h2>${esc(g.title)}</h2>
-    <div class="meta"><span>${catEmoji(g.category)} ${esc(catLabel(g.category))}</span>${g.offline ? '<span class="good">오프라인 플레이 가능</span>' : '<span>🌐 온라인</span>'}
-      ${st ? `<span>🎮 ${num(st.plays)}회</span><span>⏱️ ${fmtTime(st.seconds)}</span>` : '<span>✨ 처음 해봐요</span>'}${st?.best != null ? `<span>🏆 최고 ${num(st.best)}점</span>` : ''}
-      ${g.ownerName ? `<span>by ${esc(g.ownerName)}</span>` : ''}</div>
-    ${g.desc ? `<p class="desc">${esc(g.desc)}${g.desc.length >= 140 ? '…' : ''}</p>` : ''}
-    ${tags.length ? `<div class="chips wrap" style="padding:0">${tags.map((t) => `<a class="chip press" href="#/search?q=${encodeURIComponent(t)}">#${esc(t)}</a>`).join('')}</div>` : ''}
-    <div class="actions">
-      <button class="btn big press" id="g-play">${g.community && !g.offline ? ICON.download + ' 저장하고 플레이' : ICON.play + ' 플레이'}</button>
-      <button class="round press ${fav ? 'on' : ''}" id="g-fav" aria-label="즐겨찾기" title="즐겨찾기">${ICON.heart}</button>
-    </div>
-    <div class="actions" style="margin-top:10px;justify-content:space-between">
-      <button class="round up press ${r === 1 ? 'on' : ''}" id="g-up" title="좋아요">${ICON.up}</button>
-      <button class="round down press ${r === -1 ? 'on' : ''}" id="g-down" title="별로예요">${ICON.down}</button>
-      <button class="round press ${inColl ? 'on' : ''}" id="g-coll" title="컬렉션에 추가">${ICON.folder}</button>
-      <button class="round press" id="g-share" title="공유">${ICON.share}</button>
-      <button class="round press" id="g-rank" title="랭킹">${ICON.trophy}</button>
-    </div>
-    ${g.offline ? '<button class="btn danger block press" id="g-del" style="margin-top:12px">기기에서 삭제</button>' : ''}
-    <div id="g-board"></div>
-    ${!g.offline && !g.community ? `<div class="section" style="margin:22px 0 0"><h3 style="margin:0 0 10px">비슷한 게임</h3><div class="mini-row" id="g-similar"></div></div>` : ''}`, (sheet) => {
-    const go = async () => {
-      if (g.community && !g.offline) { await downloadCommunity(g); return; }
-      closeTop(); setTimeout(() => play(key), 200);
-    };
-    $('#g-play', sheet).onclick = go; $('#g-big', sheet).onclick = go;
-    $('#g-fav', sheet).onclick = async (e) => {
-      const before = totals().level;
-      const on = await toggleFavorite(key);
-      e.currentTarget.classList.toggle('on', on);
-      toast(on ? '즐겨찾기에 추가했어요' : '즐겨찾기에서 뺐어요', 1800, { icon: on ? '💖' : '💔' });
-      afterProgress(before);
-    };
-    const rateBtn = async (v) => {
-      const before = totals().level;
-      const now = await rate(key, v);
-      $('#g-up', sheet).classList.toggle('on', now === 1); $('#g-down', sheet).classList.toggle('on', now === -1);
-      if (now) toast(now === 1 ? '좋아요! 비슷한 게임을 더 추천해 드릴게요' : '알겠어요, 덜 추천할게요', 2000, { icon: now === 1 ? '👍' : '👎' });
-      afterProgress(before);
-    };
-    $('#g-up', sheet).onclick = () => rateBtn(1);
-    $('#g-down', sheet).onclick = () => rateBtn(-1);
-    $('#g-coll', sheet).onclick = () => openCollectionPicker(key);
-    $('#g-share', sheet).onclick = () => shareGame(g);
-    $('#g-rank', sheet).onclick = async () => {
-      const box = $('#g-board', sheet);
-      box.innerHTML = '<div class="card-box"><h3>🏆 이 게임 랭킹</h3><p class="note">불러오는 중…</p></div>';
-      try {
-        const list = await cloud.topScores(key);
-        box.innerHTML = `<div class="card-box"><h3>🏆 이 게임 랭킹</h3>${list.length ? boardHTML(list, '점') : '<p class="note">아직 기록이 없어요. 점수를 보내는 게임은 플레이하면 자동으로 기록돼요.</p>'}</div>`;
-        box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      } catch (err) { box.innerHTML = `<p class="note">${esc(err.message)}</p>`; }
-    };
-    const del = $('#g-del', sheet);
-    if (del) del.onclick = async () => {
-      if (!confirm(`'${g.title}'을(를) 이 기기에서 삭제할까요?`)) return;
-      await deleteGame(key);
-      state.offline = state.offline.filter((x) => x.key !== key);
-      closeTop(); toast('삭제했어요', 1800, { icon: '🗑️' }); refreshCurrent();
-    };
-    const sim = $('#g-similar', sheet);
-    if (sim) setTimeout(() => { sim.innerHTML = F.similar(g, 12).map((o, i) => cardHTML(o, 'grid-card', i)).join(''); }, 120);
-  });
+  const art = g.thumb ? `<img src="${esc(g.thumb)}" alt="" referrerpolicy="no-referrer" />` : `<div class="placeholder-thumb">${esc(g.title[0] || '?')}</div>`;
+  const tags = g.tags && !g.offline ? g.tags.split(',').map((t) => t.trim()).filter((t) => t && !/^html5?$|^mobile$/i.test(t)).slice(0, 8) : [];
+  const playLabel = g.community && !g.offline ? `${icon('download')} 저장하고 플레이` : `${icon('play_arrow')} 플레이`;
+  view.innerHTML = `<div class="game-page">
+    <div class="game-top"><button class="btn ghost sm press" id="g-back">${icon('arrow_back')} 뒤로</button>
+      <span class="crumb">${catEmoji(g.category)} <a href="#/search?cat=${encodeURIComponent(g.category)}">${esc(catLabel(g.category))}</a></span></div>
+    <section class="game-hero">
+      <div class="hero-bg" style="background-image:url('${esc(g.thumb || '')}')"></div>
+      <div class="game-art">${art}<button class="big-play press" id="g-big" aria-label="플레이">${icon('play_arrow')}</button></div>
+      <div class="game-info">
+        <span class="kicker">${catEmoji(g.category)} ${esc(catLabel(g.category))} · ${g.offline ? `${icon('inventory_2')} 오프라인` : `${icon('public')} 온라인`}</span>
+        <h1>${esc(g.title)}</h1>
+        <div class="meta">${st ? `<span>${icon('sports_esports')} ${num(st.plays)}회 플레이</span><span>${icon('timer')} ${fmtTime(st.seconds)}</span>` : `<span>${icon('kid_star')} 처음 해봐요</span>`}
+          ${st?.best != null ? `<span>${icon('trophy')} 최고 ${num(st.best)}점</span>` : ''}${g.ownerName ? `<span>${icon('person')} ${esc(g.ownerName)}</span>` : ''}${g.w && g.h ? `<span>${icon(g.w >= g.h ? 'fullscreen' : 'grid_view')} ${g.w >= g.h ? '가로' : '세로'} 화면</span>` : ''}</div>
+        ${g.desc ? `<p class="desc">${esc(g.desc)}${g.desc.length >= 140 ? '…' : ''}</p>` : ''}
+        <div class="game-actions">
+          <button class="btn big press" id="g-play">${playLabel}</button>
+          <button class="round glass press ${fav ? 'on' : ''}" id="g-fav" title="즐겨찾기">${icon('favorite')}</button>
+          <button class="round glass up press ${r === 1 ? 'on' : ''}" id="g-up" title="좋아요">${icon('thumb_up')}</button>
+          <button class="round glass down press ${r === -1 ? 'on' : ''}" id="g-down" title="별로예요">${icon('thumb_down')}</button>
+          <button class="round glass press ${inColl ? 'on' : ''}" id="g-coll" title="컬렉션에 추가">${icon('create_new_folder')}</button>
+          <button class="round glass press" id="g-share" title="공유">${icon('share')}</button>
+        </div>
+      </div>
+    </section>
+    <div class="game-body">
+      <div>
+        ${tags.length ? `<div class="chips wrap" style="padding:18px 0 0">${tags.map((t) => `<a class="chip press" href="#/search?q=${encodeURIComponent(t)}">${icon('tag')} ${esc(t)}</a>`).join('')}</div>` : ''}
+        ${!g.offline && !g.community ? `<div class="section-head" style="padding:0;margin-top:26px"><span class="emoji">${icon('grid_view')}</span><h2>비슷한 게임</h2></div><div class="grid" id="g-similar" style="padding:0"></div>` : ''}
+        ${g.offline ? `<button class="btn danger press" id="g-del" style="margin-top:20px">${icon('delete')} 기기에서 삭제</button>` : ''}
+      </div>
+      <aside>
+        <div class="card-box"><h3>${icon('trophy')} 이 게임 랭킹</h3><div id="g-board"><p class="note">불러오는 중…</p></div></div>
+        <div class="card-box"><h3>${icon('bar_chart')} 내 기록</h3>
+          <div class="list-btn"><span class="lbl">${icon('sports_esports')} 플레이 횟수</span><b>${num(st?.plays || 0)}회</b></div>
+          <div class="list-btn"><span class="lbl">${icon('timer')} 플레이 시간</span><b>${fmtTime(st?.seconds || 0)}</b></div>
+          <div class="list-btn"><span class="lbl">${icon('trophy')} 최고 점수</span><b>${st?.best != null ? num(st.best) + '점' : '-'}</b></div>
+          <div class="list-btn"><span class="lbl">${icon('history')} 처음 플레이</span><b>${st?.first ? new Date(st.first).toLocaleDateString('ko-KR') : '-'}</b></div></div>
+      </aside>
+    </div></div>`;
+
+  const go = async () => { if (g.community && !g.offline) await downloadCommunity(g); else play(key); };
+  $('#g-back').onclick = goBack;
+  $('#g-play').onclick = go; $('#g-big').onclick = go;
+  $('#g-fav').onclick = async (e) => {
+    const before = totals().level;
+    const on = await toggleFavorite(key);
+    e.currentTarget.classList.toggle('on', on);
+    toast(on ? '즐겨찾기에 추가했어요' : '즐겨찾기에서 뺐어요', 1800, { icon: 'favorite' });
+    afterProgress(before);
+  };
+  const rateBtn = async (v) => {
+    const before = totals().level;
+    const now = await rate(key, v);
+    $('#g-up').classList.toggle('on', now === 1); $('#g-down').classList.toggle('on', now === -1);
+    if (now) toast(now === 1 ? '좋아요! 비슷한 게임을 더 추천해 드릴게요' : '알겠어요, 덜 추천할게요', 2000, { icon: now === 1 ? 'thumb_up' : 'thumb_down' });
+    afterProgress(before);
+  };
+  $('#g-up').onclick = () => rateBtn(1);
+  $('#g-down').onclick = () => rateBtn(-1);
+  $('#g-coll').onclick = () => openCollectionPicker(key);
+  $('#g-share').onclick = () => shareGame(g);
+  const del = $('#g-del');
+  if (del) del.onclick = async () => {
+    if (!confirm(`'${g.title}'을(를) 이 기기에서 삭제할까요?`)) return;
+    await deleteGame(key);
+    state.offline = state.offline.filter((x) => x.key !== key);
+    toast('삭제했어요', 1800, { icon: 'delete' }); location.hash = '#/library?tab=offline';
+  };
+  const sim = $('#g-similar');
+  if (sim) setTimeout(() => { sim.innerHTML = F.similar(g, 12).map((o, i) => cardHTML(o, 'grid-card', i)).join(''); }, 60);
+  cloud.topScores(key).then((list) => {
+    const box = $('#g-board'); if (!box) return;
+    box.innerHTML = list.length ? boardHTML(list, '점') : '<p class="note" style="margin:0">아직 기록이 없어요. 점수를 보내는 게임은 플레이하면 자동으로 기록돼요.</p>';
+  }).catch((e) => { const box = $('#g-board'); if (box) box.innerHTML = `<p class="note">${esc(e.message)}</p>`; });
 }
 
 async function shareGame(g) {
@@ -196,14 +209,14 @@ async function shareGame(g) {
   try {
     if (navigator.share) { await navigator.share({ title: g.title, text, url }); return; }
     await navigator.clipboard.writeText(`${text} ${url}`);
-    toast('링크를 복사했어요', 1800, { icon: '🔗' });
+    toast('링크를 복사했어요', 1800, { icon: 'link' });
   } catch {}
 }
 
 function openCollectionPicker(key) {
   const g = getGame(key);
-  const render = () => state.collections.map((c) => `<button class="list-btn press" data-c="${c.id}"><span class="lbl"><span class="em">${esc(c.emoji)}</span><span><b>${esc(c.name)}</b><br><small>${c.keys.length}개</small></span></span><span class="chk ${c.keys.includes(key) ? 'on' : ''}">✓</span></button>`).join('');
-  openSheet(`<h2>📁 컬렉션에 추가</h2><p class="note" style="margin-top:0">'${esc(g?.title || '')}'</p>
+  const render = () => state.collections.map((c) => `<button class="list-btn press" data-c="${c.id}"><span class="lbl"><span class="em">${esc(c.emoji)}</span><span><b>${esc(c.name)}</b><br><small>${c.keys.length}개</small></span></span><span class="chk ${c.keys.includes(key) ? 'on' : ''}">${icon('check')}</span></button>`).join('');
+  openSheet(`<h2>${icon('folder')} 컬렉션에 추가</h2><p class="note" style="margin-top:0">'${esc(g?.title || '')}'</p>
     <div class="pick-list" id="cp-list">${render() || '<p class="note">아직 컬렉션이 없어요. 아래에서 만들어 보세요.</p>'}</div>
     <div style="display:flex;gap:8px;margin-top:14px"><input id="cp-name" class="field" style="flex:1;margin:0;padding:13px 14px;border-radius:14px;background:var(--panel);border:0;outline:none" placeholder="새 컬렉션 이름" maxlength="30" />
     <button class="btn press" id="cp-new">만들기</button></div>`, (sheet) => {
@@ -212,7 +225,7 @@ function openCollectionPicker(key) {
       const b = e.target.closest('[data-c]'); if (!b) return;
       const on = await F.toggleInCollection(b.dataset.c, key);
       b.querySelector('.chk').classList.toggle('on', on);
-      toast(on ? '컬렉션에 담았어요' : '컬렉션에서 뺐어요', 1500, { icon: '📁' });
+      toast(on ? '컬렉션에 담았어요' : '컬렉션에서 뺐어요', 1500, { icon: 'folder' });
     };
     $('#cp-new', sheet).onclick = async () => {
       const name = $('#cp-name', sheet).value.trim(); if (!name) return toast('이름을 입력해 주세요.');
@@ -220,14 +233,14 @@ function openCollectionPicker(key) {
       const c = await F.createCollection(name, ['📁', '⭐', '🔥', '🎯', '🌙', '🏆'][state.collections.length % 6]);
       await F.toggleInCollection(c.id, key);
       list.innerHTML = render(); $('#cp-name', sheet).value = '';
-      toast(`'${c.name}' 컬렉션을 만들었어요`, 1800, { icon: '✨' });
+      toast(`'${c.name}' 컬렉션을 만들었어요`, 1800, { icon: 'kid_star' });
       afterProgress(before);
     };
   });
 }
 
 async function downloadCommunity(g) {
-  if (!navigator.onLine) return toast('인터넷 연결이 필요해요.', 2000, { icon: '📡' });
+  if (!navigator.onLine) return toast('인터넷 연결이 필요해요.', 2000, { icon: 'wifi_off' });
   toast('다운로드 중…', 1500, { icon: '⬇️' });
   try {
     const data = await (await fetch(g.fileUrl)).blob();
@@ -236,8 +249,9 @@ async function downloadCommunity(g) {
     const rec = { key, title: g.title, category: g.category, desc: g.desc, kind: g.kind, data, thumb, size: data.size, addedAt: Date.now(), source: 'community', ownerName: g.ownerName };
     await saveGame(rec);
     const { data: _d, ...meta } = rec; state.offline.unshift(meta);
-    closeTop(); toast('저장 완료! 이제 오프라인에서도 플레이할 수 있어요', 2400, { icon: '✅' });
-    setTimeout(() => play(key), 220);
+    toast('저장 완료! 이제 오프라인에서도 플레이할 수 있어요', 2400, { icon: 'check_circle' });
+    location.hash = `#/game?k=${encodeURIComponent(key)}`;
+    setTimeout(() => play(key), 300);
   } catch (e) { toast('다운로드 실패: ' + e.message); }
 }
 
@@ -245,7 +259,7 @@ async function downloadCommunity(g) {
 async function play(key) {
   const g = getGame(key);
   if (!g) return;
-  if (g.online && !navigator.onLine) { sfx.fail(); return toast('오프라인 상태예요. 오프라인 게임만 실행할 수 있어요.', 3200, { icon: '📡' }); }
+  if (g.online && !navigator.onLine) { sfx.fail(); return toast('오프라인 상태예요. 오프라인 게임만 실행할 수 있어요.', 3200, { icon: 'wifi_off' }); }
   const root = $('#player-root');
   const el = document.createElement('div');
   el.className = 'player';
@@ -282,7 +296,7 @@ async function play(key) {
     if (e.source !== frame.contentWindow || e.data?.type !== 'playnest:score') return;
     const score = Number(e.data.score);
     if (!Number.isFinite(score)) return;
-    if (await recordScore(key, score)) { toast(`최고 기록 ${num(score)}점!`, 2200, { icon: '🏆' }); sfx.success(); }
+    if (await recordScore(key, score)) { toast(`최고 기록 ${num(score)}점!`, 2200, { icon: 'trophy' }); sfx.success(); }
     cloud.pushScore(key, score, profileInfo()).catch(() => {});
   };
   addEventListener('message', onMsg);
@@ -290,8 +304,8 @@ async function play(key) {
   addEventListener('keydown', onKey);
 
   $('#p-close', el).onclick = closeTop;
-  $('#p-restart', el).onclick = () => { if (srcdoc) frame.srcdoc = srcdoc; else frame.src = g.url; toast('다시 시작!', 1200, { icon: '🔄' }); };
-  $('#p-fav', el).onclick = async (e) => { const on = await toggleFavorite(key); e.currentTarget.classList.toggle('on', on); toast(on ? '즐겨찾기 추가' : '즐겨찾기 해제', 1400, { icon: on ? '💖' : '💔' }); };
+  $('#p-restart', el).onclick = () => { if (srcdoc) frame.srcdoc = srcdoc; else frame.src = g.url; toast('다시 시작!', 1200, { icon: 'refresh' }); };
+  $('#p-fav', el).onclick = async (e) => { const on = await toggleFavorite(key); e.currentTarget.classList.toggle('on', on); toast(on ? '즐겨찾기 추가' : '즐겨찾기 해제', 1400, { icon: 'favorite' }); };
   $('#p-share', el).onclick = () => shareGame(g);
   $('#p-full', el).onclick = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.().catch(() => {}));
   const before = totals().level;
@@ -303,7 +317,7 @@ async function play(key) {
     if (secs >= 10) {
       const xpBefore = totals().xp;
       await recordPlay(key, secs, g.category);
-      toast(`+${totals().xp - xpBefore} XP · ${fmtTime(secs)} 플레이`, 2000, { icon: '⚡' });
+      toast(`+${totals().xp - xpBefore} XP · ${fmtTime(secs)} 플레이`, 2000, { icon: 'bolt' });
       await afterProgress(before, { hour: new Date().getHours() });
       if (secs >= 45 && state.ratings[key] === undefined) setTimeout(() => ratePrompt(key, g), 900);
       refreshCurrent();
@@ -317,16 +331,16 @@ function ratePrompt(key, g) {
   el.innerHTML = `<span>'${esc(g.title.slice(0, 22))}' 어땠어요?</span><button class="round up press" style="width:38px;height:38px" data-v="1">${ICON.up}</button><button class="round down press" style="width:38px;height:38px" data-v="-1">${ICON.down}</button>`;
   $('#toast-root').append(el);
   const done = () => { el.classList.add('out'); setTimeout(() => el.remove(), 260); };
-  el.onclick = async (e) => { const b = e.target.closest('[data-v]'); if (!b) return; const before = totals().level; await rate(key, +b.dataset.v); done(); toast('평가 고마워요!', 1400, { icon: '🙏' }); afterProgress(before); };
+  el.onclick = async (e) => { const b = e.target.closest('[data-v]'); if (!b) return; const before = totals().level; await rate(key, +b.dataset.v); done(); toast('평가 고마워요!', 1400, { icon: 'sentiment_satisfied' }); afterProgress(before); };
   setTimeout(done, 6000);
 }
 
 // ───────────── 랜덤 룰렛 ─────────────
 function openRoulette() {
-  openSheet(`<h2>🎲 랜덤 게임</h2><p class="note" style="margin-top:0">${num(catalog.games.length)}개 중에서 하나를 골라 드려요</p>
+  openSheet(`<h2>${icon('casino')} 랜덤 게임</h2><p class="note" style="margin-top:0">${num(catalog.games.length)}개 중에서 하나를 골라 드려요</p>
     <div class="chips wrap" style="padding:0" id="rl-cats"><button class="chip press on" data-cat="">전체</button>${catalog.cats.slice(0, 12).map((c) => `<button class="chip press" data-cat="${esc(c)}">${catEmoji(c)} ${esc(catLabel(c))}</button>`).join('')}</div>
     <div class="roulette"><div class="reel" id="rl-reel"></div></div>
-    <div class="actions" style="margin-top:0"><button class="btn big press" id="rl-spin">🎲 돌리기</button><button class="btn ghost big press" id="rl-play" disabled>${ICON.play} 플레이</button></div>`, (sheet) => {
+    <div class="actions" style="margin-top:0"><button class="btn big press" id="rl-spin">${icon('casino')} 돌리기</button><button class="btn ghost big press" id="rl-play" disabled>${ICON.play} 플레이</button></div>`, (sheet) => {
     let cat = '', picked = null, spinning = false;
     const reel = $('#rl-reel', sheet);
     const pool = () => (cat ? catalog.byCat.get(cat) : catalog.games);
@@ -345,9 +359,9 @@ function openRoulette() {
         reel.style.transform = `translateX(${target}px)`;
       }));
       let t = 0; const ticker = setInterval(() => { sfx.tick(); haptic(4); if ((t += 1) > 22) clearInterval(ticker); }, 120 + t * 8);
-      setTimeout(() => { spinning = false; sfx.success(); confetti({ count: 50 }); $('#rl-play', sheet).disabled = false; toast(`'${picked.title}' 당첨!`, 2000, { icon: '🎉' }); }, 3300);
+      setTimeout(() => { spinning = false; sfx.success(); confetti({ count: 50 }); $('#rl-play', sheet).disabled = false; toast(`'${picked.title}' 당첨!`, 2000, { icon: 'celebration' }); }, 3300);
     };
-    $('#rl-play', sheet).onclick = () => { if (!picked) return; const k = picked.key; closeTop(); setTimeout(() => openGame(k), 300); };
+    $('#rl-play', sheet).onclick = () => { if (!picked) return; const k = picked.key; closeTop(); setTimeout(() => openGame(k), 120); };
     reel.onclick = (e) => { if (spinning) { e.stopPropagation(); e.preventDefault(); } };
   }, { wide: true });
 }
@@ -357,7 +371,7 @@ let heroTimer;
 function heroHTML(games) {
   return `<div class="hero"><div class="hero-track" id="hero-track">${games.map((g, i) => `
     <div class="hero-slide" data-i="${i}"><div class="hero-bg" style="background-image:url('${esc(g.thumb)}')"></div>
-      <div class="hero-info"><span class="kicker">${i === 0 && F.categoryWeights().length ? '✨ 당신을 위한 추천' : '🔥 오늘의 추천'} · ${catEmoji(g.category)} ${esc(catLabel(g.category))}</span>
+      <div class="hero-info"><span class="kicker">${i === 0 && F.categoryWeights().length ? `${icon('kid_star')} 당신을 위한 추천` : `${icon('local_fire_department')} 오늘의 추천`} · ${catEmoji(g.category)} ${esc(catLabel(g.category))}</span>
         <h2>${esc(g.title)}</h2><p>${esc(g.desc || '')}</p>
         <div class="btns"><button class="btn big press" data-play="${esc(g.key)}">${ICON.play} 지금 플레이</button><button class="btn glass big press" data-game="${esc(g.key)}">자세히</button></div></div>
       <a class="hero-art press" data-game="${esc(g.key)}"><img src="${esc(g.thumb)}" alt="" referrerpolicy="no-referrer" /></a></div>`).join('')}</div>
@@ -381,24 +395,24 @@ function widgetsHTML() {
   const nextStreak = s.last === today() ? s.count : s.last === today(new Date(Date.now() - 864e5)) ? s.count + 1 : 1;
   const reward = 10 + 5 * Math.min(nextStreak, 7);
   return `<div class="widgets">
-    <div class="widget checkin"><div class="blob"></div><h3>🔥 출석 체크</h3><p>${s.count ? `${s.count}일 연속 접속 중! (최고 ${s.best || s.count}일)` : '오늘부터 연속 접속을 시작해 보세요'}</p>
-      <div class="week">${days.map((d, i) => `<span class="${d}" style="--i:${i}">${d ? '✓' : i + 1}</span>`).join('')}</div>
-      <button class="btn light press" id="checkin" ${state.daily.checkin ? 'disabled' : ''}>${state.daily.checkin ? '오늘 출석 완료 ✓' : `출석하고 +${reward} XP 받기`}</button></div>
-    <div class="widget"><h3>🎯 오늘의 미션 <small style="margin-left:auto;color:var(--muted);font-size:12px">${ms.filter((m) => m.claimed).length}/3 완료</small></h3>
-      ${ms.map((m) => `<div class="mission"><span class="em">${m.emoji}</span><div class="info"><b>${esc(m.name)}</b><div class="bar"><i style="width:${(m.progress / m.goal) * 100}%"></i></div></div>
-        <button class="claim press ${m.claimed ? 'done' : m.done ? 'ready' : ''}" data-claim="${m.id}" ${m.done && !m.claimed ? '' : 'disabled'}>${m.claimed ? '완료 ✓' : m.done ? `+${m.xp} 받기` : `${m.progress}/${m.goal}${m.unit || ''}`}</button></div>`).join('')}</div>
+    <div class="widget checkin"><div class="blob"></div><h3>${icon('local_fire_department')} 출석 체크</h3><p>${s.count ? `${s.count}일 연속 접속 중! (최고 ${s.best || s.count}일)` : '오늘부터 연속 접속을 시작해 보세요'}</p>
+      <div class="week">${days.map((d, i) => `<span class="${d}" style="--i:${i}">${d ? `${icon('check')}` : i + 1}</span>`).join('')}</div>
+      <button class="btn light press" id="checkin" ${state.daily.checkin ? 'disabled' : ''}>${state.daily.checkin ? `오늘 출석 완료 ${icon('check')}` : `출석하고 +${reward} XP 받기`}</button></div>
+    <div class="widget"><h3>${icon('flag')} 오늘의 미션 <small style="margin-left:auto;color:var(--muted);font-size:12px">${ms.filter((m) => m.claimed).length}/3 완료</small></h3>
+      ${ms.map((m) => `<div class="mission"><span class="em">${icon(m.ic)}</span><div class="info"><b>${esc(m.name)}</b><div class="bar"><i style="width:${(m.progress / m.goal) * 100}%"></i></div></div>
+        <button class="claim press ${m.claimed ? 'done' : m.done ? 'ready' : ''}" data-claim="${m.id}" ${m.done && !m.claimed ? '' : 'disabled'}>${m.claimed ? `완료 ${icon('check')}` : m.done ? `+${m.xp} 받기` : `${m.progress}/${m.goal}${m.unit || ''}`}</button></div>`).join('')}</div>
   </div>`;
 }
 function mountWidgets() {
   $('#checkin')?.addEventListener('click', async (e) => {
     const before = totals().level;
     const xp = await checkIn();
-    if (xp) { confetti({ x: e.clientX, y: e.clientY, count: 60 }); sfx.success(); toast(`출석 완료! +${xp} XP`, 2200, { icon: '🔥' }); await afterProgress(before); refreshCurrent(); }
+    if (xp) { confetti({ x: e.clientX, y: e.clientY, count: 60 }); sfx.success(); toast(`출석 완료! +${xp} XP`, 2200, { icon: 'local_fire_department' }); await afterProgress(before); refreshCurrent(); }
   });
   $$('[data-claim]').forEach((b) => b.addEventListener('click', async (e) => {
     const before = totals().level;
     const xp = await F.claimMission(b.dataset.claim);
-    if (xp) { confetti({ x: e.clientX, y: e.clientY, count: 50 }); sfx.success(); toast(`미션 완료! +${xp} XP`, 2000, { icon: '🎯' }); await afterProgress(before); refreshCurrent(); }
+    if (xp) { confetti({ x: e.clientX, y: e.clientY, count: 50 }); sfx.success(); toast(`미션 완료! +${xp} XP`, 2000, { icon: 'flag' }); await afterProgress(before); refreshCurrent(); }
   }));
 }
 
@@ -411,15 +425,15 @@ function renderHome() {
   const heroGames = [...(fy.length ? fy.slice(0, 2) : []), ...daily.slice(0, 5)].slice(0, 5);
   let html = heroHTML(heroGames);
   html += widgetsHTML();
-  html += rowHTML('이어서 플레이', recent, { href: '#/library?tab=recent', variant: 'square', emoji: '⏯️' });
-  html += rowHTML('당신을 위한 추천', fy, { emoji: '✨', sub: '플레이 기록·좋아요·즐겨찾기를 바탕으로 매일 골라요' });
-  html += rowHTML('오늘의 TOP 10', daily.slice(5, 15), { emoji: '🏅', rank: true });
+  html += rowHTML('이어서 플레이', recent, { href: '#/library?tab=recent', variant: 'square', emoji: `${icon('history')}` });
+  html += rowHTML('당신을 위한 추천', fy, { emoji: `${icon('kid_star')}`, sub: '플레이 기록·좋아요·즐겨찾기를 바탕으로 매일 골라요' });
+  html += rowHTML('오늘의 TOP 10', daily.slice(5, 15), { emoji: `${icon('workspace_premium')}`, rank: true });
   html += rowHTML('새로 나온 게임', catalog.games.slice(0, 16), { href: '#/search?sort=new', emoji: '🆕' });
-  html += `<section class="section"><div class="section-head"><span class="emoji">🗂️</span><h2>카테고리</h2></div><div class="tiles">${catalog.cats.map((c, i) => `<a class="tile press" style="--i:${Math.min(i, 14)};background:linear-gradient(135deg,hsl(${catHue(c)} 70% 50%),hsl(${(catHue(c) + 50) % 360} 75% 38%))" href="#/search?cat=${encodeURIComponent(c)}">${esc(catLabel(c))}<small>${num(catalog.byCat.get(c).length)}개</small><span class="em">${catEmoji(c)}</span></a>`).join('')}</div></section>`;
-  html += rowHTML('즐겨찾기', favs, { href: '#/library?tab=fav', emoji: '💖' });
-  html += rowHTML('오프라인 게임', offline, { href: '#/library?tab=offline', emoji: '📦' });
+  html += `<section class="section"><div class="section-head"><span class="emoji">${icon('category')}</span><h2>카테고리</h2></div><div class="tiles">${catalog.cats.map((c, i) => `<a class="tile press" style="--i:${Math.min(i, 14)};background:linear-gradient(135deg,hsl(${catHue(c)} 70% 50%),hsl(${(catHue(c) + 50) % 360} 75% 38%))" href="#/search?cat=${encodeURIComponent(c)}">${esc(catLabel(c))}<small>${num(catalog.byCat.get(c).length)}개</small><span class="em">${catEmoji(c)}</span></a>`).join('')}</div></section>`;
+  html += rowHTML('즐겨찾기', favs, { href: '#/library?tab=fav', emoji: `${icon('favorite')}` });
+  html += rowHTML('오프라인 게임', offline, { href: '#/library?tab=offline', emoji: `${icon('inventory_2')}` });
   if (!state.bannerClosed && !state.offline.length) html += `<div class="banner"><button class="close press" id="banner-close" aria-label="닫기">${ICON.close}</button>
-      <h3>📦 인터넷 없이도 플레이하세요</h3><p>직접 만든 HTML5 게임을 올리거나 커뮤니티 게임을 저장하면 오프라인에서 바로 실행돼요.</p>
+      <h3>${icon('inventory_2')} 인터넷 없이도 플레이하세요</h3><p>직접 만든 HTML5 게임을 올리거나 커뮤니티 게임을 저장하면 오프라인에서 바로 실행돼요.</p>
       <a class="btn light press" href="#/library?tab=offline">${ICON.upload} 게임 올리기</a></div>`;
   catalog.cats.slice(0, 8).forEach((c) => { html += rowHTML(`${catLabel(c)}`, catalog.byCat.get(c).slice(0, 16), { href: `#/search?cat=${encodeURIComponent(c)}`, emoji: catEmoji(c) }); });
   html += `<section class="section"><div class="section-head"><span class="emoji">#️⃣</span><h2>인기 태그</h2></div><div class="chips wrap">${F.topTags(30).map((t) => `<a class="chip press" href="#/search?q=${encodeURIComponent(t)}">#${esc(t)}</a>`).join('')}</div></section>`;
@@ -446,7 +460,7 @@ function renderSearch(params) {
   sortSel.value = sort;
   const extra = () => {
     const show = !input.value.trim() && !cat;
-    $('#extra').innerHTML = show ? `<div class="search-extra">${state.searches.length ? `<h4>최근 검색 <button class="note press" id="clear-s" style="margin-left:6px">지우기</button></h4><div class="chips wrap">${state.searches.map((s) => `<button class="chip press" data-q="${esc(s)}">🕘 ${esc(s)}</button>`).join('')}</div>` : ''}
+    $('#extra').innerHTML = show ? `<div class="search-extra">${state.searches.length ? `<h4>최근 검색 <button class="note press" id="clear-s" style="margin-left:6px">지우기</button></h4><div class="chips wrap">${state.searches.map((s) => `<button class="chip press" data-q="${esc(s)}">${icon('history')} ${esc(s)}</button>`).join('')}</div>` : ''}
       <h4>인기 태그</h4><div class="chips wrap">${F.topTags(18).map((t) => `<button class="chip press" data-q="${esc(t)}">#${esc(t)}</button>`).join('')}</div><h4 style="margin-top:22px">모든 게임</h4></div>` : '';
   };
   const run = () => {
@@ -492,7 +506,7 @@ function collageHTML(c) {
 }
 async function renderLibrary(params) {
   const tab = params.get('tab') || 'recent';
-  const tabs = [['recent', '⏯️ 최근'], ['fav', '💖 즐겨찾기'], ['coll', '📁 컬렉션'], ['liked', '👍 좋아요'], ['offline', '📦 오프라인'], ['community', '🌍 커뮤니티']];
+  const tabs = [['recent', `${icon('history')} 최근`], ['fav', `${icon('favorite')} 즐겨찾기`], ['coll', `${icon('folder')} 컬렉션`], ['liked', `${icon('thumb_up')} 좋아요`], ['offline', `${icon('inventory_2')} 오프라인`], ['community', `${icon('public')} 커뮤니티`]];
   view.innerHTML = `${segHTML(tabs, tab)}
     <div style="padding:4px 24px 0;display:flex;gap:10px;flex-wrap:wrap"><button class="btn press" id="up-btn">${ICON.upload} 게임 업로드</button>${tab === 'recent' && state.recent.length ? '<button class="btn ghost press" id="clear-recent">기록 지우기</button>' : ''}</div>
     <div id="lib"></div>`;
@@ -500,9 +514,9 @@ async function renderLibrary(params) {
   $('#up-btn').onclick = openUpload;
   $('#clear-recent')?.addEventListener('click', async () => { state.recent = []; await save('recent'); renderLibrary(params); });
   const lib = $('#lib');
-  if (tab === 'recent') infiniteGrid(lib, state.recent.map((r) => getGame(r.key)).filter(Boolean), emptyBox('🕹️', '아직 플레이한 게임이 없어요', '홈에서 마음에 드는 게임을 골라 보세요.', '<a class="btn press" href="#/home">게임 둘러보기</a>'));
-  if (tab === 'fav') infiniteGrid(lib, state.favorites.map(getGame).filter(Boolean), emptyBox('💖', '즐겨찾기가 비어 있어요', '게임 화면의 ♥ 버튼을 눌러 추가하세요.'));
-  if (tab === 'liked') infiniteGrid(lib, Object.entries(state.ratings).filter(([, v]) => v === 1).map(([k]) => getGame(k)).filter(Boolean), emptyBox('👍', '좋아요한 게임이 없어요', '게임 화면이나 플레이 후에 👍를 눌러 보세요.'));
+  if (tab === 'recent') infiniteGrid(lib, state.recent.map((r) => getGame(r.key)).filter(Boolean), emptyBox(`${icon('sports_esports')}`, '아직 플레이한 게임이 없어요', '홈에서 마음에 드는 게임을 골라 보세요.', '<a class="btn press" href="#/home">게임 둘러보기</a>'));
+  if (tab === 'fav') infiniteGrid(lib, state.favorites.map(getGame).filter(Boolean), emptyBox(`${icon('favorite')}`, '즐겨찾기가 비어 있어요', `게임 화면의 ${icon('favorite')} 버튼을 눌러 추가하세요.`));
+  if (tab === 'liked') infiniteGrid(lib, Object.entries(state.ratings).filter(([, v]) => v === 1).map(([k]) => getGame(k)).filter(Boolean), emptyBox(`${icon('thumb_up')}`, '좋아요한 게임이 없어요', `게임 화면이나 플레이 후에 ${icon('thumb_up')}를 눌러 보세요.`));
   if (tab === 'coll') {
     lib.innerHTML = `<div class="collections" style="margin-top:12px">${state.collections.map((c, i) => `<a class="coll press" style="--i:${i}" href="#/collection?id=${c.id}">${collageHTML(c)}<div class="info"><b>${esc(c.emoji)} ${esc(c.name)}</b><small>게임 ${c.keys.length}개</small></div></a>`).join('')}
       <button class="coll new press" id="coll-new"><div><span>＋</span>새 컬렉션</div></button></div>`;
@@ -510,11 +524,11 @@ async function renderLibrary(params) {
   }
   if (tab === 'offline') {
     const size = state.offline.reduce((a, g) => a + (g.size || 0), 0);
-    infiniteGrid(lib, state.offline.map(offlineToGame), emptyBox('📦', '오프라인 게임이 없어요', '.html 또는 .zip 게임을 올리거나 커뮤니티 게임을 저장하면 인터넷 없이 플레이할 수 있어요.'));
+    infiniteGrid(lib, state.offline.map(offlineToGame), emptyBox(`${icon('inventory_2')}`, '오프라인 게임이 없어요', '.html 또는 .zip 게임을 올리거나 커뮤니티 게임을 저장하면 인터넷 없이 플레이할 수 있어요.'));
     if (state.offline.length) lib.insertAdjacentHTML('afterbegin', `<p class="sub" style="margin:14px 0 4px">${state.offline.length}개 · ${(size / 1048576).toFixed(1)}MB 사용 중</p>`);
   }
   if (tab === 'community') {
-    if (cloud.mode === 'local') { lib.innerHTML = emptyBox('🌍', '커뮤니티는 클라우드 모드에서 열려요', 'Firebase 설정을 넣으면 다른 사람이 올린 게임을 받아서 플레이하고, 내 게임도 공개할 수 있어요.'); return; }
+    if (cloud.mode === 'local') { lib.innerHTML = emptyBox(`${icon('public')}`, '커뮤니티는 클라우드 모드에서 열려요', 'Firebase 설정을 넣으면 다른 사람이 올린 게임을 받아서 플레이하고, 내 게임도 공개할 수 있어요.'); return; }
     lib.innerHTML = '<p class="sub" style="margin:14px 0">불러오는 중…</p>';
     try {
       const list = await cloud.listCommunity();
@@ -524,18 +538,18 @@ async function renderLibrary(params) {
         const g = { key: 'cmr:' + d.id, id: d.id, title: d.title, category: d.category, desc: d.desc, thumb: d.thumbUrl, thumbUrl: d.thumbUrl, fileUrl: d.fileUrl, kind: d.kind, ownerName: d.ownerName, community: true, online: true, tags: '' };
         communityCache.set(g.key, g); return g;
       });
-      infiniteGrid(lib, games, emptyBox('🌱', '아직 공개된 게임이 없어요', '첫 번째로 게임을 올려 보세요!'));
-    } catch (e) { lib.innerHTML = emptyBox('⚠️', '불러오지 못했어요', e.message); }
+      infiniteGrid(lib, games, emptyBox(`${icon('kid_star')}`, '아직 공개된 게임이 없어요', '첫 번째로 게임을 올려 보세요!'));
+    } catch (e) { lib.innerHTML = emptyBox(`${icon('error')}`, '불러오지 못했어요', e.message); }
   }
 }
 
 function renderCollection(params) {
   const c = state.collections.find((x) => x.id === params.get('id'));
-  if (!c) { view.innerHTML = emptyBox('📁', '컬렉션을 찾을 수 없어요', '삭제되었을 수 있어요.', '<a class="btn press" href="#/library?tab=coll">컬렉션 목록</a>'); return; }
+  if (!c) { view.innerHTML = emptyBox(`${icon('folder')}`, '컬렉션을 찾을 수 없어요', '삭제되었을 수 있어요.', '<a class="btn press" href="#/library?tab=coll">컬렉션 목록</a>'); return; }
   view.innerHTML = `<div class="section-head" style="margin-top:22px"><a class="icon-btn press" href="#/library?tab=coll">${ICON.back}</a><span class="emoji" style="font-size:30px">${esc(c.emoji)}</span><h2 style="font-size:26px">${esc(c.name)}</h2>
     <div class="head-r"><button class="btn ghost sm press" id="c-edit">편집</button><button class="btn danger sm press" id="c-del">삭제</button></div></div>
-    <p class="sub">게임 ${c.keys.length}개 ${c.keys.length ? `· <a href="#" id="c-rand" style="color:var(--accent);font-weight:700">🎲 이 중에서 랜덤 플레이</a>` : ''}</p><div id="c-list"></div>`;
-  infiniteGrid($('#c-list'), c.keys.map(getGame).filter(Boolean), emptyBox('📁', '비어 있는 컬렉션이에요', '게임 화면의 📁 버튼으로 게임을 담아 보세요.'));
+    <p class="sub">게임 ${c.keys.length}개 ${c.keys.length ? `· <a href="#" id="c-rand" style="color:var(--accent);font-weight:700">${icon('casino')} 이 중에서 랜덤 플레이</a>` : ''}</p><div id="c-list"></div>`;
+  infiniteGrid($('#c-list'), c.keys.map(getGame).filter(Boolean), emptyBox(`${icon('folder')}`, '비어 있는 컬렉션이에요', `게임 화면의 ${icon('folder')} 버튼으로 게임을 담아 보세요.`));
   $('#c-edit').onclick = () => editCollection(c);
   $('#c-del').onclick = async () => { if (!confirm(`'${c.name}' 컬렉션을 삭제할까요? (게임은 지워지지 않아요)`)) return; await F.deleteCollection(c.id); location.hash = '#/library?tab=coll'; };
   $('#c-rand')?.addEventListener('click', (e) => { e.preventDefault(); play(c.keys[Math.floor(Math.random() * c.keys.length)]); });
@@ -560,7 +574,7 @@ function editCollection(c) {
 
 function openUpload() {
   const cats = catalog.cats.filter((c) => c !== 'Other');
-  openSheet(`<h2>🛠️ 게임 업로드</h2><p class="note" style="margin-top:0">HTML5 게임 한 개(.html) 또는 index.html 이 들어 있는 .zip 을 올리면 기기에 저장되어 오프라인으로 실행돼요.</p>
+  openSheet(`<h2>${icon('upload')} 게임 업로드</h2><p class="note" style="margin-top:0">HTML5 게임 한 개(.html) 또는 index.html 이 들어 있는 .zip 을 올리면 기기에 저장되어 오프라인으로 실행돼요.</p>
     <label class="drop press" id="drop"><input type="file" id="u-file" accept=".html,.htm,.zip" hidden />${ICON.upload}<span id="u-fname">파일을 선택하거나 여기로 끌어다 놓으세요</span></label>
     <label class="field"><span>제목</span><input id="u-title" maxlength="60" placeholder="게임 이름" /></label>
     <label class="field"><span>카테고리</span><select id="u-cat">${cats.map((c) => `<option value="${esc(c)}">${catEmoji(c)} ${esc(catLabel(c))}</option>`).join('')}</select></label>
@@ -593,8 +607,8 @@ function openUpload() {
         const rec = { key, ...meta, data: file, thumb, size: file.size, addedAt: Date.now(), source: 'upload' };
         await saveGame(rec);
         const { data, ...m } = rec; state.offline.unshift(m);
-        if ($('#u-pub', sheet).checked) { saveBtn.textContent = '커뮤니티에 올리는 중…'; await cloud.publishGame(meta, file, thumb); toast('커뮤니티에 공개했어요!', 2000, { icon: '🌍' }); }
-        else toast('저장했어요! 오프라인에서도 플레이할 수 있어요', 2200, { icon: '📦' });
+        if ($('#u-pub', sheet).checked) { saveBtn.textContent = '커뮤니티에 올리는 중…'; await cloud.publishGame(meta, file, thumb); toast('커뮤니티에 공개했어요!', 2000, { icon: 'public' }); }
+        else toast('저장했어요! 오프라인에서도 플레이할 수 있어요', 2200, { icon: 'inventory_2' });
         const before = totals().level;
         closeTop(); afterProgress(before); location.hash = '#/library?tab=offline'; refreshCurrent();
       } catch (e) { toast('실패: ' + e.message); saveBtn.disabled = false; saveBtn.textContent = '저장하기'; }
@@ -614,18 +628,18 @@ function podiumHTML(list, unit) {
 }
 async function renderRank(params) {
   const tab = params.get('tab') || 'all';
-  view.innerHTML = `${segHTML([['all', '🌍 전체 랭킹'], ['mine', '📊 내 기록'], ['ach', '🏅 업적']], tab)}<div class="wrap" id="rk"></div>`;
+  view.innerHTML = `${segHTML([['all', `${icon('public')} 전체 랭킹`], ['mine', `${icon('bar_chart')} 내 기록`], ['ach', `${icon('workspace_premium')} 업적`]], tab)}<div class="wrap" id="rk"></div>`;
   mountSeg($('#seg'), (t) => history.replaceState(history.state, '', `#/rank?tab=${t}`) || renderRank(new URLSearchParams(`tab=${t}`)));
   const box = $('#rk');
   if (tab === 'ach') { box.innerHTML = achievementsBox(); return; }
   if (tab === 'mine') {
     const rows = Object.entries(state.stats).map(([k, s]) => ({ g: getGame(k), ...s })).filter((r) => r.g).sort((a, b) => b.seconds - a.seconds);
-    box.innerHTML = rows.length ? `<div class="card-box"><h3>🎮 많이 플레이한 게임</h3><ol class="board">${rows.slice(0, 50).map((r, i) => `<li style="--i:${Math.min(i, 15)}" data-game="${esc(r.g.key)}" class="press"><span class="rk">${i + 1}</span><span class="avatar" style="border-radius:12px;${r.g.thumb ? `background-image:url('${esc(r.g.thumb)}')` : ''}"></span><span class="nm">${esc(r.g.title)}</span><span class="sc">${fmtTime(r.seconds)}${r.best != null ? ` · ${num(r.best)}점` : ''}</span></li>`).join('')}</ol></div>`
-      : emptyBox('📊', '아직 기록이 없어요', '게임을 10초 이상 플레이하면 기록돼요.');
+    box.innerHTML = rows.length ? `<div class="card-box"><h3>${icon('sports_esports')} 많이 플레이한 게임</h3><ol class="board">${rows.slice(0, 50).map((r, i) => `<li style="--i:${Math.min(i, 15)}" data-game="${esc(r.g.key)}" class="press"><span class="rk">${i + 1}</span><span class="avatar" style="border-radius:12px;${r.g.thumb ? `background-image:url('${esc(r.g.thumb)}')` : ''}"></span><span class="nm">${esc(r.g.title)}</span><span class="sc">${fmtTime(r.seconds)}${r.best != null ? ` · ${num(r.best)}점` : ''}</span></li>`).join('')}</ol></div>`
+      : emptyBox(`${icon('bar_chart')}`, '아직 기록이 없어요', '게임을 10초 이상 플레이하면 기록돼요.');
     return;
   }
   const t = totals();
-  box.innerHTML = `<div class="card-box"><h3>⚡ XP 랭킹 <small>${cloud.mode === 'local' ? '이 기기' : '전 세계'}</small></h3><p class="note" style="margin-top:-6px">플레이 1분 = 10XP · 1판 = 5XP · 출석/미션/업적 보너스 · 내 XP <b>${num(t.xp)}</b></p><div id="xp-board"><p class="note">불러오는 중…</p></div></div>`;
+  box.innerHTML = `<div class="card-box"><h3>${icon('bolt')} XP 랭킹 <small>${cloud.mode === 'local' ? '이 기기' : '전 세계'}</small></h3><p class="note" style="margin-top:-6px">플레이 1분 = 10XP · 1판 = 5XP · 출석/미션/업적 보너스 · 내 XP <b>${num(t.xp)}</b></p><div id="xp-board"><p class="note">불러오는 중…</p></div></div>`;
   try {
     await cloud.pushXP(t.xp, profileInfo()).catch(() => {});
     const list = await cloud.topXP();
@@ -634,7 +648,7 @@ async function renderRank(params) {
 }
 function achievementsBox() {
   const got = Object.keys(state.achievements).length;
-  return `<div class="card-box"><h3>🏅 업적 <small>${got}/${F.ACHIEVEMENTS.length}</small></h3><div class="xpbar" style="margin:-4px 0 14px"><i style="width:${(got / F.ACHIEVEMENTS.length) * 100}%"></i></div>
+  return `<div class="card-box"><h3>${icon('workspace_premium')} 업적 <small>${got}/${F.ACHIEVEMENTS.length}</small></h3><div class="xpbar" style="margin:-4px 0 14px"><i style="width:${(got / F.ACHIEVEMENTS.length) * 100}%"></i></div>
     <div class="ach-grid">${F.ACHIEVEMENTS.map((a, i) => `<div class="ach ${state.achievements[a.id] ? 'got' : 'locked'}" style="--i:${i}" title="${esc(a.desc)}"><span class="e">${a.emoji}</span><b>${esc(a.name)}</b><small>${esc(a.desc)}</small></div>`).join('')}</div></div>`;
 }
 
@@ -652,10 +666,10 @@ function renderMe() {
       <span class="title-badge">${F.latestTitle()}</span>
       <div class="lv"><div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700"><span>Lv.${t.level}</span><span>다음 레벨까지 ${num(t.toNext)} XP</span></div><div class="xpbar"><i style="width:${Math.max(3, t.progress * 100)}%"></i></div></div></div>
       ${u ? '<button class="btn glass sm press" id="logout" style="position:relative;align-self:flex-start">로그아웃</button>' : ''}</div>`;
-  const stats = `<div class="stats">${[['⚡', 'XP', num(t.xp)], ['🎮', '플레이', num(t.plays) + '회'], ['⏱️', '플레이 시간', fmtTime(t.seconds)], ['🔥', '연속 접속', state.streak.count + '일']].map(([ic, k, v], i) => `<div class="stat" style="--i:${i}"><span class="ic">${ic}</span><b>${v}</b><span>${k}</span></div>`).join('')}</div>`;
-  const chart = `<div class="card-box"><h3>📈 최근 7일 <small>총 ${num(days.reduce((a, d) => a + d.min, 0))}분</small></h3><div class="chart">${days.map((d, i) => `<div class="col"><div class="bar ${d.isToday ? 'today' : ''}" style="--i:${i};height:${Math.max(4, (d.min / maxMin) * 100)}%"><em>${d.min ? d.min + '분' : ''}</em></div><span>${d.label}</span></div>`).join('')}</div></div>
-    <div class="card-box"><h3>🗂️ 많이 한 카테고리</h3>${cats.length ? cats.map(([c, sec], i) => `<div class="hbar"><div><b>${catEmoji(c)} ${esc(catLabel(c))}</b><span>${fmtTime(sec)}</span></div><i style="width:${(sec / catMax) * 100}%;animation-delay:${i * 80}ms"></i></div>`).join('') : '<p class="note">게임을 플레이하면 여기에 나타나요.</p>'}</div>`;
-  const auth = u ? '' : `<div class="card-box" id="auth-box"><h3>🔐 로그인</h3>${segHTML([['in', '로그인'], ['up', '회원가입']], 'in', 'auth-seg')}
+  const stats = `<div class="stats">${[[`${icon('bolt')}`, 'XP', num(t.xp)], [`${icon('sports_esports')}`, '플레이', num(t.plays) + '회'], [`${icon('timer')}`, '플레이 시간', fmtTime(t.seconds)], [`${icon('local_fire_department')}`, '연속 접속', state.streak.count + '일']].map(([ic, k, v], i) => `<div class="stat" style="--i:${i}"><span class="ic">${ic}</span><b>${v}</b><span>${k}</span></div>`).join('')}</div>`;
+  const chart = `<div class="card-box"><h3>${icon('bar_chart')} 최근 7일 <small>총 ${num(days.reduce((a, d) => a + d.min, 0))}분</small></h3><div class="chart">${days.map((d, i) => `<div class="col"><div class="bar ${d.isToday ? 'today' : ''}" style="--i:${i};height:${Math.max(4, (d.min / maxMin) * 100)}%"><em>${d.min ? d.min + '분' : ''}</em></div><span>${d.label}</span></div>`).join('')}</div></div>
+    <div class="card-box"><h3>${icon('category')} 많이 한 카테고리</h3>${cats.length ? cats.map(([c, sec], i) => `<div class="hbar"><div><b>${catEmoji(c)} ${esc(catLabel(c))}</b><span>${fmtTime(sec)}</span></div><i style="width:${(sec / catMax) * 100}%;animation-delay:${i * 80}ms"></i></div>`).join('') : '<p class="note">게임을 플레이하면 여기에 나타나요.</p>'}</div>`;
+  const auth = u ? '' : `<div class="card-box" id="auth-box"><h3>${icon('lock')} 로그인</h3>${segHTML([['in', '로그인'], ['up', '회원가입']], 'in', 'auth-seg')}
         <form id="auth-form"><label class="field" id="f-name" hidden><span>닉네임</span><input name="name" maxlength="20" autocomplete="nickname" /></label>
         <label class="field"><span>이메일</span><input name="email" type="email" required autocomplete="email" /></label>
         <label class="field"><span>비밀번호</span><input name="password" type="password" required minlength="6" autocomplete="current-password" /></label>
@@ -666,25 +680,25 @@ function renderMe() {
         ${cloud.mode === 'local' ? '<p class="note">지금은 로컬 모드예요. 이메일 계정은 이 기기에만 저장되고, 구글 로그인은 Firebase 설정 후 사용할 수 있어요.</p>' : ''}</div>`;
   const opt = (name, cur, list) => `<div class="opt-row" data-opt="${name}">${list.map(([v, l]) => `<button class="chip press ${cur === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>`;
   const sw = (name, on) => `<label class="switch"><input type="checkbox" data-sw="${name}" ${on ? 'checked' : ''} /><i></i></label>`;
-  const settings = `<div class="card-box"><h3>🎨 꾸미기</h3>
-      <div class="list-btn"><span class="lbl">테마</span>${opt('theme', s.theme, [['dark', '🌙 다크'], ['oled', '⚫ 블랙'], ['light', '☀️ 라이트']])}</div>
+  const settings = `<div class="card-box"><h3>${icon('palette')} 꾸미기</h3>
+      <div class="list-btn"><span class="lbl">테마</span>${opt('theme', s.theme, [['dark', `다크`], ['oled', `블랙`], ['light', `라이트`]])}</div>
       <div class="list-btn"><span class="lbl">포인트 색</span><div class="swatches" id="swatches">${Object.entries(ACCENTS).map(([k, [a, b, l]]) => `<button class="swatch press ${s.accent === k ? 'on' : ''}" data-acc="${k}" title="${l}" style="background:linear-gradient(135deg,${a},${b})"></button>`).join('')}</div></div>
       <div class="list-btn"><span class="lbl">카드 크기</span>${opt('cardSize', s.cardSize, [['s', '작게'], ['m', '보통'], ['l', '크게']])}</div>
-      <div class="list-btn"><span class="lbl">애니메이션</span>${opt('motion', s.motion, [['full', '쫀득하게'], ['reduced', '줄이기']])}</div>
-      <div class="list-btn"><span class="lbl">🔊 효과음</span>${sw('sound', s.sound)}</div>
-      <div class="list-btn"><span class="lbl">📳 진동</span>${sw('haptic', s.haptic)}</div></div>
-    <div class="card-box"><h3>⚙️ 설정</h3>
-      <button class="list-btn press" id="s-onb"><span class="lbl">🎯 좋아하는 장르 다시 고르기</span><small>${state.prefs.cats.length}개 선택</small></button>
-      <button class="list-btn press" id="s-refresh"><span class="lbl">🔄 게임 목록 새로고침</span><small>${num(catalog.games.length)}개</small></button>
-      <button class="list-btn press" id="s-backup"><span class="lbl">💾 백업 / 복원</span><small>기록을 파일로</small></button>
-      <div class="list-btn"><span class="lbl">☁️ 데이터 모드</span><small>${cloud.mode === 'cloud' ? '클라우드 (Firebase)' : '로컬 (이 기기에만 저장)'}</small></div>
-      <div class="list-btn"><span class="lbl">💽 저장 공간</span><small id="s-storage">계산 중…</small></div>
-      <button class="list-btn press" id="s-reset"><span class="lbl" style="color:#f87171">🗑️ 플레이 기록 초기화</span><small></small></button></div>
-    <div class="card-box"><h3>ℹ️ 정보</h3><p class="note" style="margin:0">PlayNest v2.0.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임에는 제공사 광고가 나올 수 있어요.</p></div>`;
+      <div class="list-btn"><span class="lbl">애니메이션</span>${opt('motion', s.motion, [['full', '부드럽게'], ['reduced', '최소화']])}</div>
+      <div class="list-btn"><span class="lbl">${icon('volume_up')} 효과음</span>${sw('sound', s.sound)}</div>
+      <div class="list-btn"><span class="lbl">${icon('mobile_vibrate')} 진동</span>${sw('haptic', s.haptic)}</div></div>
+    <div class="card-box"><h3>${icon('settings')} 설정</h3>
+      <button class="list-btn press" id="s-onb"><span class="lbl">${icon('flag')} 좋아하는 장르 다시 고르기</span><small>${state.prefs.cats.length}개 선택</small></button>
+      <button class="list-btn press" id="s-refresh"><span class="lbl">${icon('refresh')} 게임 목록 새로고침</span><small>${num(catalog.games.length)}개</small></button>
+      <button class="list-btn press" id="s-backup"><span class="lbl">${icon('save')} 백업 / 복원</span><small>기록을 파일로</small></button>
+      <div class="list-btn"><span class="lbl">${icon('cloud')} 데이터 모드</span><small>${cloud.mode === 'cloud' ? '클라우드 (Firebase)' : '로컬 (이 기기에만 저장)'}</small></div>
+      <div class="list-btn"><span class="lbl">${icon('database')} 저장 공간</span><small id="s-storage">계산 중…</small></div>
+      <button class="list-btn press" id="s-reset"><span class="lbl" style="color:#f87171">${icon('delete')} 플레이 기록 초기화</span><small></small></button></div>
+    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">PlayNest v2.1.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임에는 제공사 광고가 나올 수 있어요.</p></div>`;
   view.innerHTML = `<div class="wrap" style="max-width:1200px">${profile}${stats}<div class="two-col"><div>${chart}${achievementsBox()}</div><div>${auth}${settings}</div></div></div>`;
 
   $('#me-avatar').onclick = openProfileEdit;
-  $('#logout')?.addEventListener('click', async () => { await cloud.signOut(); toast('로그아웃했어요', 1600, { icon: '👋' }); });
+  $('#logout')?.addEventListener('click', async () => { await cloud.signOut(); toast('로그아웃했어요', 1600, { icon: 'waving_hand' }); });
   if (!u) {
     let signup = false;
     mountSeg($('#auth-seg'), (tab) => { signup = tab === 'up'; $('#f-name').hidden = !signup; $('#auth-submit').textContent = signup ? '가입하기' : '로그인'; });
@@ -695,15 +709,15 @@ function renderMe() {
         if (signup) await cloud.signUpEmail(f.get('email'), f.get('password'), f.get('name'));
         else await cloud.signInEmail(f.get('email'), f.get('password'));
         confetti({ count: 60 }); sfx.success();
-        toast(signup ? '가입 완료! 환영해요' : '로그인했어요', 2000, { icon: '🎉' });
-      } catch (err) { sfx.fail(); toast(err.message, 3200, { icon: '⚠️' }); btn.disabled = false; }
+        toast(signup ? '가입 완료! 환영해요' : '로그인했어요', 2000, { icon: 'celebration' });
+      } catch (err) { sfx.fail(); toast(err.message, 3200, { icon: 'error' }); btn.disabled = false; }
     };
     $('#forgot').onclick = async () => {
       const email = $('#auth-form').email.value;
       if (!email) return toast('이메일을 먼저 입력해 주세요.');
-      try { await cloud.resetPassword(email); toast('비밀번호 재설정 메일을 보냈어요.', 2400, { icon: '📧' }); } catch (err) { toast(err.message, 3200); }
+      try { await cloud.resetPassword(email); toast('비밀번호 재설정 메일을 보냈어요.', 2400, { icon: 'mail' }); } catch (err) { toast(err.message, 3200); }
     };
-    $('#google').onclick = async () => { try { await cloud.signInGoogle(); toast('구글 계정으로 로그인했어요', 2000, { icon: '🎉' }); } catch (err) { toast(err.message, 3600, { icon: '⚠️' }); } };
+    $('#google').onclick = async () => { try { await cloud.signInGoogle(); toast('구글 계정으로 로그인했어요', 2000, { icon: 'celebration' }); } catch (err) { toast(err.message, 3600, { icon: 'error' }); } };
   }
   // 꾸미기
   const setSetting = async (k, v) => { state.settings = { ...state.settings, [k]: v }; await save('settings'); applyTheme(); };
@@ -717,21 +731,21 @@ function renderMe() {
   $('#s-onb').onclick = openOnboarding;
   $('#s-backup').onclick = openBackup;
   $('#s-refresh').onclick = async () => {
-    if (!navigator.onLine) return toast('인터넷 연결이 필요해요.', 2000, { icon: '📡' });
-    try { const n = await refreshCatalog(); toast(n ? `새 게임 ${n}개를 추가했어요!` : '이미 최신 목록이에요', 2000, { icon: '🔄' }); renderMe(); } catch (e) { toast('새로고침 실패: ' + e.message); }
+    if (!navigator.onLine) return toast('인터넷 연결이 필요해요.', 2000, { icon: 'wifi_off' });
+    try { const n = await refreshCatalog(); toast(n ? `새 게임 ${n}개를 추가했어요!` : '이미 최신 목록이에요', 2000, { icon: 'refresh' }); renderMe(); } catch (e) { toast('새로고침 실패: ' + e.message); }
   };
   $('#s-reset').onclick = async () => {
     if (!confirm('플레이 기록, 최근 목록, 즐겨찾기, 평가, 업적, XP를 모두 지울까요? (업로드한 게임과 컬렉션은 남아요)')) return;
     Object.assign(state, { recent: [], favorites: [], stats: {}, ratings: {}, achievements: {}, history: {}, bonusXP: 0 });
     await Promise.all(['recent', 'favorites', 'stats', 'ratings', 'achievements', 'history', 'bonusXP'].map(save));
-    toast('초기화했어요', 1600, { icon: '🧹' }); renderMe(); updateChrome();
+    toast('초기화했어요', 1600, { icon: 'delete' }); renderMe(); updateChrome();
   };
   navigator.storage?.estimate?.().then((e) => { const el = $('#s-storage'); if (el) el.textContent = `${(e.usage / 1048576).toFixed(1)}MB 사용`; });
 }
 
 function openProfileEdit() {
   let em = state.profile.emoji, color = state.profile.color || 0;
-  openSheet(`<h2>😎 프로필 꾸미기</h2>
+  openSheet(`<h2>${icon('sentiment_satisfied')} 프로필 꾸미기</h2>
     <label class="field"><span>닉네임 (랭킹에 표시)</span><input id="pe-name" maxlength="20" value="${esc(state.profile.nickname || cloud.user?.name || '')}" placeholder="게스트" /></label>
     <div class="field"><span>아바타</span><div class="emoji-pick" id="pe-em"><button class="press ${em ? '' : 'on'}" data-e="" style="font-size:13px">기본</button>${AVATAR_EMOJI.map((e) => `<button class="press ${e === em ? 'on' : ''}" data-e="${e}">${e}</button>`).join('')}</div></div>
     <div class="field"><span>배경색</span><div class="swatches" id="pe-col">${AVATAR_COLORS.map(([a, b], i) => `<button class="swatch press ${i === color ? 'on' : ''}" data-c="${i}" style="background:linear-gradient(135deg,${a},${b})"></button>`).join('')}</div></div>
@@ -740,7 +754,7 @@ function openProfileEdit() {
     $('#pe-col', sheet).onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; color = +b.dataset.c; $$('#pe-col .swatch', sheet).forEach((x) => x.classList.toggle('on', x === b)); };
     $('#pe-save', sheet).onclick = async () => {
       state.profile = { emoji: em, color, nickname: $('#pe-name', sheet).value.trim() };
-      await save('profile'); closeTop(); toast('프로필을 저장했어요', 1600, { icon: em || '✨' });
+      await save('profile'); closeTop(); toast('프로필을 저장했어요', 1600, { icon: em || 'kid_star' });
       cloud.pushXP(totals().xp, profileInfo()).catch(() => {}); updateChrome(); setTimeout(refreshCurrent, 50);
     };
   });
@@ -749,21 +763,21 @@ function openProfileEdit() {
 function openOnboarding() {
   const picked = new Set(state.prefs.cats);
   const cats = catalog.cats.filter((c) => c !== 'Other' && c !== 'AI').slice(0, 18);
-  openSheet(`<h2>👋 어떤 게임을 좋아하세요?</h2><p class="note" style="margin-top:0">골라 주시면 홈에서 맞춤 추천을 보여드려요. 나중에 '나 → 설정'에서 바꿀 수 있어요.</p>
+  openSheet(`<h2>${icon('waving_hand')} 어떤 게임을 좋아하세요?</h2><p class="note" style="margin-top:0">골라 주시면 홈에서 맞춤 추천을 보여드려요. 나중에 '나 → 설정'에서 바꿀 수 있어요.</p>
     <div class="onb-cats" id="onb">${cats.map((c) => `<button class="press ${picked.has(c) ? 'on' : ''}" data-c="${esc(c)}"><span>${catEmoji(c)}</span>${esc(catLabel(c))}</button>`).join('')}</div>
     <button class="btn block big press" id="onb-done">시작하기</button>`, (sheet) => {
     $('#onb', sheet).onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; picked.has(b.dataset.c) ? picked.delete(b.dataset.c) : picked.add(b.dataset.c); b.classList.toggle('on'); };
     $('#onb-done', sheet).onclick = async () => {
       state.prefs = { cats: [...picked] }; state.onboarded = true;
       await Promise.all([save('prefs'), save('onboarded')]);
-      closeTop(); confetti(); sfx.success(); toast(picked.size ? '맞춤 추천을 준비했어요!' : '환영해요!', 2000, { icon: '✨' });
+      closeTop(); confetti(); sfx.success(); toast(picked.size ? '맞춤 추천을 준비했어요!' : '환영해요!', 2000, { icon: 'kid_star' });
       setTimeout(refreshCurrent, 100);
     };
   });
 }
 
 function openBackup() {
-  openSheet(`<h2>💾 백업 / 복원</h2><p class="note" style="margin-top:0">플레이 기록, 즐겨찾기, 컬렉션, 업적, 설정을 파일로 저장하고 다른 기기에서 불러올 수 있어요. (업로드한 게임 파일과 로그인 정보는 포함되지 않아요)</p>
+  openSheet(`<h2>${icon('save')} 백업 / 복원</h2><p class="note" style="margin-top:0">플레이 기록, 즐겨찾기, 컬렉션, 업적, 설정을 파일로 저장하고 다른 기기에서 불러올 수 있어요. (업로드한 게임 파일과 로그인 정보는 포함되지 않아요)</p>
     <div class="actions"><button class="btn press" id="bk-save">${ICON.download} 파일로 저장</button><button class="btn ghost press" id="bk-copy">복사</button></div>
     <div class="or">불러오기</div>
     <label class="drop press"><input type="file" id="bk-file" accept=".json,application/json" hidden />${ICON.upload}<span>백업 파일 선택</span></label>
@@ -778,17 +792,17 @@ function openBackup() {
     $('#bk-save', sheet).onclick = async () => {
       const blob = new Blob([await dump()], { type: 'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `playnest-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('백업 파일을 저장했어요', 1800, { icon: '💾' });
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('백업 파일을 저장했어요', 1800, { icon: 'save' });
     };
-    $('#bk-copy', sheet).onclick = async () => { await navigator.clipboard.writeText(await dump()); toast('백업 내용을 복사했어요', 1800, { icon: '📋' }); };
+    $('#bk-copy', sheet).onclick = async () => { await navigator.clipboard.writeText(await dump()); toast('백업 내용을 복사했어요', 1800, { icon: 'content_copy' }); };
     const restore = async (text) => {
       try {
         const j = JSON.parse(text);
         if (j.app !== 'playnest' || !j.data) throw new Error('PlayNest 백업이 아니에요');
         if (!confirm('지금 기록을 백업 내용으로 바꿀까요?')) return;
         await Promise.all(Object.entries(j.data).map(([k, v]) => kvSet(k, v)));
-        toast('복원했어요! 다시 불러올게요', 1600, { icon: '✅' }); setTimeout(() => location.reload(), 900);
-      } catch (e) { toast('불러오기 실패: ' + e.message, 3000, { icon: '⚠️' }); }
+        toast('복원했어요! 다시 불러올게요', 1600, { icon: 'check_circle' }); setTimeout(() => location.reload(), 900);
+      } catch (e) { toast('불러오기 실패: ' + e.message, 3000, { icon: 'error' }); }
     };
     $('#bk-file', sheet).onchange = async (e) => { const f = e.target.files[0]; if (f) restore(await f.text()); };
     $('#bk-load', sheet).onclick = () => restore($('#bk-text', sheet).value);
@@ -800,9 +814,9 @@ async function openNotes() {
   const notes = await kvGet('notes', []);
   $('#btn-bell .dot').hidden = true; kvSet('notesSeen', Date.now());
   const ready = F.todaysMissions().filter((m) => m.done && !m.claimed);
-  openSheet(`<h2>🔔 알림</h2>
-    ${ready.length ? `<div class="card-box" style="margin-top:12px"><h3>🎯 받을 수 있는 보상</h3>${ready.map((m) => `<div class="list-btn"><span class="lbl">${m.emoji} ${esc(m.name)}</span><small>+${m.xp} XP</small></div>`).join('')}<a class="btn block press" href="#/home" style="margin-top:10px">보상 받으러 가기</a></div>` : ''}
-    ${!state.daily.checkin ? '<div class="list-btn"><span class="lbl">🔥 오늘 출석 체크를 아직 안 했어요</span><a class="chip press" href="#/home">출석하기</a></div>' : ''}
+  openSheet(`<h2>${icon('notifications')} 알림</h2>
+    ${ready.length ? `<div class="card-box" style="margin-top:12px"><h3>${icon('flag')} 받을 수 있는 보상</h3>${ready.map((m) => `<div class="list-btn"><span class="lbl">${icon(m.ic)} ${esc(m.name)}</span><small>+${m.xp} XP</small></div>`).join('')}<a class="btn block press" href="#/home" style="margin-top:10px">보상 받으러 가기</a></div>` : ''}
+    ${!state.daily.checkin ? `<div class="list-btn"><span class="lbl">${icon('local_fire_department')} 오늘 출석 체크를 아직 안 했어요</span><a class="chip press" href="#/home">출석하기</a></div>` : ''}
     ${notes.length ? notes.slice(0, 30).map((n) => `<div class="list-btn"><span>${esc(n.text)}</span><small>${new Date(n.t).toLocaleDateString('ko-KR')}</small></div>`).join('') : !ready.length && state.daily.checkin ? '<p class="note">새 알림이 없어요.</p>' : ''}`);
 }
 async function addNote(text) {
@@ -812,23 +826,19 @@ async function addNote(text) {
 }
 
 // ───────────── 공통 UI 틀 (사이드바/탭바/상단바) ─────────────
-const NAV = [
-  ['home', '홈', '<path d="M12 3 3 10v10a1 1 0 0 0 1 1h5v-6h6v6h5a1 1 0 0 0 1-1V10Z"/>'],
-  ['search', '검색', '<path d="M10.5 3a7.5 7.5 0 0 1 5.96 12.05l4.25 4.24-1.42 1.42-4.24-4.25A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/>'],
-  ['library', '내 게임', '<path d="M6 2h12a2 2 0 0 1 2 2v18l-8-4-8 4V4a2 2 0 0 1 2-2Zm6 4v5H9.5l3.5 4 3.5-4H14V6Z"/>'],
-  ['rank', '랭킹', '<path d="M4 21V11h4v10Zm6 0V3h4v18Zm6 0v-7h4v7Z"/>'],
-  ['me', '나', '<path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 6v2h18v-2c0-3.5-4-6-9-6Z"/>'],
-];
+const NAV = [['home', '홈', 'home'], ['search', '검색', 'search'], ['library', '내 게임', 'bookmarks'], ['rank', '랭킹', 'leaderboard'], ['me', '나', 'person']];
 function buildChrome() {
-  $('#tabbar').innerHTML = NAV.map(([id, label, d]) => `<a href="#/${id}" data-tab="${id}" class="press"><svg viewBox="0 0 24 24">${d}</svg><span>${label}</span></a>`).join('');
-  $('#btn-dice').innerHTML = ICON.dice;
+  $('#tabbar').innerHTML = NAV.map(([id, label, ic]) => `<a href="#/${id}" data-tab="${id}" class="press">${icon(ic)}<span>${label}</span></a>`).join('');
+  $('#btn-dice').innerHTML = icon('casino');
+  $('#btn-bell').insertAdjacentHTML('afterbegin', icon('notifications'));
+  $('.top-search').insertAdjacentHTML('afterbegin', icon('search'));
   $('#top-search-ph').textContent = `${num(catalog.games.length)}개 게임 검색`;
   updateChrome();
 }
 function updateChrome() {
   const t = totals();
-  $('#sidebar').innerHTML = `<a class="brand press" href="#/home"><img src="./icon.svg" alt="" width="36" height="36" /><b>PlayNest</b></a>
-    ${NAV.map(([id, label, d]) => `<a href="#/${id}" data-tab="${id}" class="nav press ${current === id ? 'on' : ''}"><svg viewBox="0 0 24 24">${d}</svg>${label}</a>`).join('')}
+  $('#sidebar').innerHTML = `<a class="brand press" href="#/home"><img src="./icon.svg" alt="" width="42" height="42" /><span class="wm">PLAY<b>NEST</b><small>GAME LAUNCHER</small></span></a>
+    ${NAV.map(([id, label, ic]) => `<a href="#/${id}" data-tab="${id}" class="nav press ${current === id ? 'on' : ''}">${icon(ic)}${label}</a>`).join('')}
     ${state.collections.length ? `<h4>내 컬렉션</h4>${state.collections.slice(0, 6).map((c) => `<a class="side-cat press" href="#/collection?id=${c.id}"><span>${esc(c.emoji)}</span><span>${esc(c.name)}</span><span>${c.keys.length}</span></a>`).join('')}` : ''}
     <h4>카테고리</h4>${catalog.cats.slice(0, 10).map((c) => `<a class="side-cat press" href="#/search?cat=${encodeURIComponent(c)}"><span>${catEmoji(c)}</span><span>${esc(catLabel(c))}</span><span>${num(catalog.byCat.get(c).length)}</span></a>`).join('')}
     <a class="side-level press" href="#/me"><b>Lv.${t.level} · ${esc(displayName())}</b><br><small>${num(t.xp)} XP · 다음 레벨까지 ${num(t.toNext)}</small><div class="xpbar"><i style="width:${Math.max(3, t.progress * 100)}%"></i></div></a>`;
@@ -840,11 +850,11 @@ function updateChrome() {
 
 // ───────────── 라우터 ─────────────
 let current = 'home';
-const VIEWS = { home: renderHome, search: renderSearch, library: renderLibrary, rank: renderRank, me: renderMe, collection: renderCollection };
+const VIEWS = { home: renderHome, search: renderSearch, library: renderLibrary, rank: renderRank, me: renderMe, collection: renderCollection, game: renderGame };
 const parseHash = () => { const [path, qs] = (location.hash.slice(2) || 'home').split('?'); return [VIEWS[path] ? path : 'home', new URLSearchParams(qs || '')]; };
 function route() {
   const [path, params] = parseHash();
-  current = path === 'collection' ? 'library' : path;
+  current = path === 'collection' ? 'library' : path === 'game' ? '' : path;
   $$('.tabbar a, .sidebar a.nav').forEach((a) => a.classList.toggle('on', a.dataset.tab === current));
   view.classList.remove('view-enter'); void view.offsetWidth; view.classList.add('view-enter');
   scrollTo({ top: 0 });
@@ -857,7 +867,8 @@ function refreshCurrent() {
   VIEWS[path](params);
   scrollTo({ top: y });
 }
-addEventListener('hashchange', () => { dropOverlays(); route(); });
+let navDepth = 0;
+addEventListener('hashchange', () => { navDepth++; dropOverlays(); route(); });
 
 document.addEventListener('click', (e) => {
   const playBtn = e.target.closest('[data-play]');
@@ -884,8 +895,8 @@ document.addEventListener('wheel', (e) => {
     if ((e.deltaY > 0 && row.scrollLeft < max - 1) || (e.deltaY < 0 && row.scrollLeft > 0)) { e.preventDefault(); row.style.scrollBehavior = 'auto'; row.scrollLeft += e.deltaY; row.style.scrollBehavior = ''; }
   }
 }, { passive: false });
-addEventListener('offline', () => toast('오프라인이에요. 오프라인 게임은 계속 플레이할 수 있어요.', 3000, { icon: '📡' }));
-addEventListener('online', () => toast('다시 온라인이에요!', 1800, { icon: '🌐' }));
+addEventListener('offline', () => toast('오프라인이에요. 오프라인 게임은 계속 플레이할 수 있어요.', 3000, { icon: 'wifi_off' }));
+addEventListener('online', () => toast('다시 온라인이에요!', 1800, { icon: 'public' }));
 
 // ───────────── 시작 ─────────────
 (async function start() {

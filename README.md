@@ -1,13 +1,19 @@
 # PlayNest — HTML5 게임 런처 (Windows EXE / Android APK)
 
-게임 **38,822개**가 들어 있는 게임 런처입니다. 움직이는 오로라 배경, 3D로 기울어지는 카드, 블러에서 선명해지는 썸네일, Pretendard 폰트를 썼고, 누르면 납작해졌다가 스프링으로 튕기는 "쫀득한" 애니메이션과 효과음이 모든 버튼·카드·시트에 들어가 있습니다.
+게임 **38,822개**가 들어 있는 게임 런처입니다.
+
+- **로고**: 보라→핑크 그라디언트 앱 아이콘(재생 버튼 + 궤도 링 + 반짝임)과 `PLAY NEST` 워드마크
+- **폰트**: 영문은 Outfit(기하학 산세리프), 한글은 Pretendard
+- **아이콘**: Google Material Symbols **Rounded**(둥근 모서리, 채움 스타일)
+- **애니메이션**: 튕김 없이 부드럽게 나타나는 페이드 + 살짝 위로 이동. 버튼과 카드는 누르면 살짝 들어감(96%)
+- **게임 화면**: 게임을 누르면 팝업이 아니라 독립된 페이지(`#/game?k=…`)로 이동. 뒤로가기 버튼, 브라우저/안드로이드 뒤로가기 모두 지원
 
 | 기능 | 설명 |
 |---|---|
 | 게임 목록 | GameMonetize 퍼블리셔 피드의 게임 38,822개 내장. 하루 한 번 새 게임을 자동으로 추가하고 NEW 배지와 🔔 알림을 띄움 |
 | 홈 | 자동 슬라이드 히어로, 출석 체크, 오늘의 미션, 이어서 플레이, 맞춤 추천, 오늘의 TOP 10, 카테고리 타일, 인기 태그 |
 | 맞춤 추천 | 첫 실행 때 고른 장르, 플레이 기록, 👍/👎, 즐겨찾기를 바탕으로 매일 새로 추천 |
-| 게임 상세 | 좋아요/싫어요, 즐겨찾기, 컬렉션 담기, 공유, 게임별 랭킹, 비슷한 게임 12개 |
+| 게임 페이지 | 독립 화면. 큰 썸네일, 설명, 태그, 좋아요/싫어요, 즐겨찾기, 컬렉션 담기, 공유, 게임별 랭킹, 비슷한 게임 12개 |
 | 플레이어 | 다시 시작, 즐겨찾기, 공유, 전체 화면(F). 창이 안 보일 때는 플레이 시간이 멈춤. 45초 이상 플레이하면 평가를 물어봄 |
 | 랜덤 룰렛 | 🎲 버튼이나 R 키. 카테고리를 고르고 슬롯처럼 돌려서 게임 뽑기 |
 | 컬렉션 | 나만의 게임 모음 만들기(이름·아이콘), 컬렉션 안에서 랜덤 플레이 |
@@ -34,7 +40,7 @@
 ```bash
 npm ci
 npm run dev            # 브라우저에서 개발
-npm run dist:win       # Windows: release/PlayNest Setup 2.0.0.exe (설치형) + PlayNest-2.0.0-portable.exe
+npm run dist:win       # Windows: release/PlayNest Setup 2.1.0.exe (설치형) + PlayNest-2.1.0-portable.exe
 npm run dist:android   # Android: android/app/build/outputs/apk/release/app-release.apk  (Android SDK 필요)
 ```
 
@@ -71,15 +77,23 @@ window.parent.postMessage({ type: 'playnest:score', score: 1234 }, '*');
 ## 구조
 
 ```
-src/main.js      화면(홈/검색/내 게임/컬렉션/랭킹/나), 게임 시트, 플레이어, 룰렛, 업로드, 백업
+src/main.js      화면(홈/검색/내 게임/컬렉션/랭킹/나/게임 페이지), 플레이어, 룰렛, 업로드, 백업
 src/features.js  업적, 일일 미션, 추천, 비슷한 게임, 컬렉션, 통계
-src/ui.js        아이콘, 토스트, 시트, 효과음, 진동, 폭죽, 테마, 3D 틸트
+src/ui.js        아이콘, 토스트, 시트, 효과음, 진동, 폭죽, 테마
+src/icons.js     Material Symbols Rounded 아이콘 (scripts/gen-icons.mjs로 생성)
 src/catalog.js   게임 목록 로드·검색·추천·새 게임 갱신
 src/cloud.js     로그인, 리더보드, 커뮤니티 (Firebase / 로컬 모드)
 src/offline.js   업로드 .html/.zip → 오프라인 실행 문서로 변환
 src/store.js     IndexedDB (기록, 즐겨찾기, 오프라인 게임 파일)
-src/style.css    디자인 + 스프링 애니메이션
+src/style.css    디자인 + 부드러운 애니메이션
 electron/        Windows 앱
 android/         Android 앱 (Capacitor)
 scripts/fetch-catalog.mjs  게임 목록 생성
+scripts/gen-icons.mjs      아이콘 모음 생성 (node scripts/gen-icons.mjs)
+public/icon.svg            로고 원본
 ```
+
+## 사용한 리소스
+
+- 아이콘: [Material Symbols](https://fonts.google.com/icons) Rounded — Apache License 2.0
+- 폰트: [Outfit](https://fonts.google.com/specimen/Outfit) — SIL Open Font License 1.1, [Pretendard](https://github.com/orioncactus/pretendard) — SIL OFL 1.1
