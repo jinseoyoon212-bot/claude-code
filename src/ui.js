@@ -19,7 +19,7 @@ ICON.google = '<svg viewBox="0 0 48 48" width="20" height="20"><path fill="#FFC1
 
 // ───────────── 테마 ─────────────
 export const ACCENTS = {
-  violet: ['#7c5cff', '#ec4899', '바이올렛'], pink: ['#ff4d8d', '#ff9f43', '핑크'], blue: ['#3b82f6', '#22d3ee', '블루'],
+  astra: ['#16a34a', '#9be15d', '아스트라 그린'], violet: ['#7c5cff', '#ec4899', '바이올렛'], pink: ['#ff4d8d', '#ff9f43', '핑크'], blue: ['#3b82f6', '#22d3ee', '블루'],
   green: ['#10b981', '#a3e635', '그린'], orange: ['#f97316', '#facc15', '오렌지'], red: ['#ef4444', '#f472b6', '레드'],
 };
 export function applyTheme() {
@@ -28,10 +28,10 @@ export function applyTheme() {
   root.dataset.theme = s.theme;
   root.dataset.motion = s.motion;
   root.dataset.size = s.cardSize;
-  const [a, b] = ACCENTS[s.accent] || ACCENTS.violet;
+  const [a, b] = ACCENTS[s.accent] || ACCENTS.astra;
   root.style.setProperty('--accent', a);
   root.style.setProperty('--accent-2', b);
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', s.theme === 'light' ? '#f6f4fb' : s.theme === 'oled' ? '#000000' : '#100e17');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', s.theme === 'light' ? '#f3f3f3' : s.theme === 'oled' ? '#000000' : '#111213');
 }
 
 // ───────────── 사운드 (WebAudio로 짧은 효과음 합성) ─────────────

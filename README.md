@@ -1,9 +1,11 @@
-# PlayNest — HTML5 게임 런처 (Windows EXE / Android APK)
+# Astra Games — HTML5 게임 런처 (Windows EXE / Android APK)
 
 게임 **38,822개**가 들어 있는 게임 런처입니다.
 
-- **로고**: 보라→핑크 그라디언트 앱 아이콘(재생 버튼 + 궤도 링 + 반짝임)과 `PLAY NEST` 워드마크
-- **폰트**: 영문은 Outfit(기하학 산세리프), 한글은 Pretendard
+- **로고 (v3.0)**: Astra Games 삼각형 A 마크. 앱 안의 홈 로고는 글자 없이 마크만 표시
+- **디자인 (v3.0)**: 게임 콘솔 대시보드 스타일. 네모난 타일(모서리 4px), 평면 단색 패널, 마우스·키보드 포커스 시 흰 테두리 + 살짝 확대, 사이드바 왼쪽 강조 막대, 화면 폭 전체의 하단 탭바, 기본 포인트 색 그린
+- **폰트**: Windows 는 Segoe UI, 그 외(Android 등)와 한글은 Pretendard
+- **이름이 바뀌어도 그대로인 것**: 앱 ID `com.playnest.launcher`, 점수 메시지 `playnest:score`, 백업 파일 형식 → 기존 저장 기록·업데이트 설치가 그대로 이어짐
 - **아이콘**: Google Material Symbols **Rounded**(둥근 모서리, 채움 스타일)
 - **애니메이션**: 튕김 없이 부드럽게 나타나는 페이드 + 살짝 위로 이동. 버튼과 카드는 누르면 살짝 들어감(96%)
 - **게임 화면**: 게임을 누르면 팝업이 아니라 독립된 페이지(`#/game?k=…`)로 이동. 뒤로가기 버튼, 브라우저/안드로이드 뒤로가기 모두 지원
@@ -44,7 +46,7 @@
 ```bash
 npm ci
 npm run dev            # 브라우저에서 개발
-npm run dist:win       # Windows: release/PlayNest Setup 2.3.0.exe (설치형) + PlayNest-2.3.0-portable.exe
+npm run dist:win       # Windows: release/Astra Games Setup 3.0.0.exe (설치형) + AstraGames-3.0.0-portable.exe
 npm run dist:android   # Android: android/app/build/outputs/apk/release/app-release.apk  (Android SDK 필요)
 ```
 

@@ -1,10 +1,10 @@
 {
   "name": "playnest",
-  "productName": "PlayNest",
-  "version": "2.3.0",
+  "productName": "Astra Games",
+  "version": "3.0.0",
   "description": "HTML5 게임 런처 (Windows / Android)",
   "main": "electron/main.cjs",
-  "author": "PlayNest",
+  "author": "Astra Games",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -18,7 +18,7 @@
   },
   "build": {
     "appId": "com.playnest.launcher",
-    "productName": "PlayNest",
+    "productName": "Astra Games",
     "directories": {
       "output": "release"
     },
@@ -39,7 +39,7 @@
       "allowToChangeInstallationDirectory": true
     },
     "portable": {
-      "artifactName": "PlayNest-${version}-portable.exe"
+      "artifactName": "AstraGames-${version}-portable.exe"
     }
   },
   "devDependencies": {

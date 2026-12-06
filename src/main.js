@@ -12,15 +12,15 @@ const CAT_ICON = { Puzzle: 'extension', Arcade: 'videogame_asset', Hypercasual: 
 const catEmoji = (c) => icon(CAT_ICON[c] || 'casino');
 const catHue = (c) => [...c].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 360, 7);
 const AVATAR_EMOJI = ['😎', '🦊', '🐱', '🐼', '🐸', '🦄', '🐙', '👾', '🤖', '👻', '🐯', '🐧', '🦖', '🍕', '🚀', '⚡'];
-const AVATAR_COLORS = [['#7c5cff', '#ec4899'], ['#f97316', '#facc15'], ['#10b981', '#22d3ee'], ['#3b82f6', '#a855f7'], ['#ef4444', '#f472b6'], ['#0f172a', '#475569']];
+const AVATAR_COLORS = [['#16a34a', '#9be15d'], ['#7c5cff', '#ec4899'], ['#f97316', '#facc15'], ['#10b981', '#22d3ee'], ['#3b82f6', '#a855f7'], ['#ef4444', '#f472b6'], ['#0f172a', '#475569']];
 
 // ───────────── 프로필 / 아바타 ─────────────
 const displayName = () => state.profile.nickname || cloud.user?.name || '게스트';
 function myAvatar() {
   const [a, b] = AVATAR_COLORS[state.profile.color || 0];
-  if (state.profile.emoji) return { emoji: state.profile.emoji, bg: `linear-gradient(135deg,${a},${b})` };
+  if (state.profile.emoji) return { emoji: state.profile.emoji, bg: a };
   if (cloud.user?.photo) return { photo: cloud.user.photo };
-  return { name: displayName(), bg: `linear-gradient(135deg,${a},${b})` };
+  return { name: displayName(), bg: a };
 }
 const profileInfo = () => { const a = myAvatar(); return { name: displayName(), photo: a.photo || null, emoji: a.emoji || null, bg: a.bg || null }; };
 function avatarHTML(u, cls = '', id = '') {
@@ -211,7 +211,7 @@ function renderGame(params) {
 
 async function shareGame(g) {
   const url = g.url || location.href;
-  const text = `PlayNest에서 '${g.title}' 해보세요!`;
+  const text = `Astra Games에서 '${g.title}' 해보세요!`;
   try {
     if (navigator.share) { await navigator.share({ title: g.title, text, url }); return; }
     await navigator.clipboard.writeText(`${text} ${url}`);
@@ -513,7 +513,7 @@ function renderHome() {
   html += rowHTML('당신을 위한 추천', fy, { emoji: `${icon('kid_star')}`, sub: '플레이 기록·좋아요·즐겨찾기를 바탕으로 매일 골라요' });
   html += rowHTML('오늘의 TOP 10', daily.slice(5, 15), { emoji: `${icon('workspace_premium')}`, rank: true });
   html += rowHTML('새로 나온 게임', catalog.games.slice(0, 16), { href: '#/search?sort=new', emoji: '🆕' });
-  html += `<section class="section"><div class="section-head"><span class="emoji">${icon('category')}</span><h2>카테고리</h2></div><div class="tiles">${catalog.cats.map((c, i) => `<a class="tile press" style="--i:${Math.min(i, 14)};background:linear-gradient(135deg,hsl(${catHue(c)} 70% 50%),hsl(${(catHue(c) + 50) % 360} 75% 38%))" href="#/search?cat=${encodeURIComponent(c)}">${esc(catLabel(c))}<small>${num(catalog.byCat.get(c).length)}개</small><span class="em">${catEmoji(c)}</span></a>`).join('')}</div></section>`;
+  html += `<section class="section"><div class="section-head"><span class="emoji">${icon('category')}</span><h2>카테고리</h2></div><div class="tiles">${catalog.cats.map((c, i) => `<a class="tile press" style="--i:${Math.min(i, 14)};background:hsl(${catHue(c)} 45% 32%)" href="#/search?cat=${encodeURIComponent(c)}">${esc(catLabel(c))}<small>${num(catalog.byCat.get(c).length)}개</small><span class="em">${catEmoji(c)}</span></a>`).join('')}</div></section>`;
   html += rowHTML('즐겨찾기', favs, { href: '#/library?tab=fav', emoji: `${icon('favorite')}` });
   html += rowHTML('오프라인 게임', offline, { href: '#/library?tab=offline', emoji: `${icon('inventory_2')}` });
   if (!state.bannerClosed && !state.offline.length) html += `<div class="banner"><button class="close press" id="banner-close" aria-label="닫기">${ICON.close}</button>
@@ -889,7 +889,7 @@ function renderMe() {
   const sw = (name, on) => `<label class="switch"><input type="checkbox" data-sw="${name}" ${on ? 'checked' : ''} /><i></i></label>`;
   const settings = `<div class="card-box"><h3>${icon('palette')} 꾸미기</h3>
       <div class="list-btn"><span class="lbl">테마</span>${opt('theme', s.theme, [['dark', `다크`], ['oled', `블랙`], ['light', `라이트`]])}</div>
-      <div class="list-btn"><span class="lbl">포인트 색</span><div class="swatches" id="swatches">${Object.entries(ACCENTS).map(([k, [a, b, l]]) => `<button class="swatch press ${s.accent === k ? 'on' : ''}" data-acc="${k}" title="${l}" style="background:linear-gradient(135deg,${a},${b})"></button>`).join('')}</div></div>
+      <div class="list-btn"><span class="lbl">포인트 색</span><div class="swatches" id="swatches">${Object.entries(ACCENTS).map(([k, [a, b, l]]) => `<button class="swatch press ${s.accent === k ? 'on' : ''}" data-acc="${k}" title="${l}" style="background:${a}"></button>`).join('')}</div></div>
       <div class="list-btn"><span class="lbl">카드 크기</span>${opt('cardSize', s.cardSize, [['s', '작게'], ['m', '보통'], ['l', '크게']])}</div>
       <div class="list-btn"><span class="lbl">애니메이션</span>${opt('motion', s.motion, [['full', '부드럽게'], ['reduced', '최소화']])}</div>
       <div class="list-btn"><span class="lbl">${icon('volume_up')} 효과음</span>${sw('sound', s.sound)}</div>
@@ -906,7 +906,7 @@ function renderMe() {
       <div class="list-btn"><span class="lbl">${icon('cloud')} 데이터 모드</span><small>${cloud.mode === 'cloud' ? '클라우드 (Firebase)' : '로컬 (이 기기에만 저장)'}</small></div>
       <div class="list-btn"><span class="lbl">${icon('database')} 저장 공간</span><small id="s-storage">계산 중…</small></div>
       <button class="list-btn press" id="s-reset"><span class="lbl" style="color:#f87171">${icon('delete')} 플레이 기록 초기화</span><small></small></button></div>
-    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">PlayNest v2.3.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임 광고는 '광고 차단' 설정으로 끌 수 있어요(앱 전용).</p></div>`;
+    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">Astra Games v3.0.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임 광고는 '광고 차단' 설정으로 끌 수 있어요(앱 전용).</p></div>`;
   view.innerHTML = `<div class="wrap" style="max-width:1200px">${profile}${stats}<div class="two-col"><div>${chart}${achievementsBox()}</div><div>${auth}${settings}</div></div></div>`;
 
   $('#me-avatar').onclick = openProfileEdit;
@@ -963,7 +963,7 @@ function openProfileEdit() {
   openSheet(`<h2>${icon('sentiment_satisfied')} 프로필 꾸미기</h2>
     <label class="field"><span>닉네임 (랭킹에 표시)</span><input id="pe-name" maxlength="20" value="${esc(state.profile.nickname || cloud.user?.name || '')}" placeholder="게스트" /></label>
     <div class="field"><span>아바타</span><div class="emoji-pick" id="pe-em"><button class="press ${em ? '' : 'on'}" data-e="" style="font-size:13px">기본</button>${AVATAR_EMOJI.map((e) => `<button class="press ${e === em ? 'on' : ''}" data-e="${e}">${e}</button>`).join('')}</div></div>
-    <div class="field"><span>배경색</span><div class="swatches" id="pe-col">${AVATAR_COLORS.map(([a, b], i) => `<button class="swatch press ${i === color ? 'on' : ''}" data-c="${i}" style="background:linear-gradient(135deg,${a},${b})"></button>`).join('')}</div></div>
+    <div class="field"><span>배경색</span><div class="swatches" id="pe-col">${AVATAR_COLORS.map(([a, b], i) => `<button class="swatch press ${i === color ? 'on' : ''}" data-c="${i}" style="background:${a}"></button>`).join('')}</div></div>
     <button class="btn block big press" id="pe-save">저장</button>`, (sheet) => {
     $('#pe-em', sheet).onclick = (e) => { const b = e.target.closest('[data-e]'); if (!b) return; em = b.dataset.e; $$('#pe-em button', sheet).forEach((x) => x.classList.toggle('on', x === b)); };
     $('#pe-col', sheet).onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; color = +b.dataset.c; $$('#pe-col .swatch', sheet).forEach((x) => x.classList.toggle('on', x === b)); };
@@ -1013,7 +1013,7 @@ function openBackup() {
     const restore = async (text) => {
       try {
         const j = JSON.parse(text);
-        if (j.app !== 'playnest' || !j.data) throw new Error('PlayNest 백업이 아니에요');
+        if (j.app !== 'playnest' || !j.data) throw new Error('Astra Games 백업이 아니에요');
         if (!confirm('지금 기록을 백업 내용으로 바꿀까요?')) return;
         await Promise.all(Object.entries(j.data).map(([k, v]) => kvSet(k, v)));
         toast('복원했어요! 다시 불러올게요', 1600, { icon: 'check_circle' }); setTimeout(() => location.reload(), 900);
@@ -1052,7 +1052,7 @@ function buildChrome() {
 }
 function updateChrome() {
   const t = totals();
-  $('#sidebar').innerHTML = `<a class="brand press" href="#/home"><img src="./icon.svg" alt="" width="42" height="42" /><span class="wm">PLAY<b>NEST</b><small>GAME LAUNCHER</small></span></a>
+  $('#sidebar').innerHTML = `<a class="brand press" href="#/home" aria-label="Astra Games 홈"><svg class="logo-mark" viewBox="0 0 940 536" aria-hidden="true"><path d="M473 0 940 536H758L473 213 183 536H0Z"/><path d="M403 401H558L670 536H515Z"/></svg></a>
     ${NAV.map(([id, label, ic]) => `<a href="#/${id}" data-tab="${id}" class="nav press ${current === id ? 'on' : ''}">${icon(ic)}${label}</a>`).join('')}
     ${state.collections.length ? `<h4>내 컬렉션</h4>${state.collections.slice(0, 6).map((c) => `<a class="side-cat press" href="#/collection?id=${c.id}"><span>${esc(c.emoji)}</span><span>${esc(c.name)}</span><span>${c.keys.length}</span></a>`).join('')}` : ''}
     <h4>카테고리</h4>${catalog.cats.slice(0, 10).map((c) => `<a class="side-cat press" href="#/search?cat=${encodeURIComponent(c)}"><span>${catEmoji(c)}</span><span>${esc(catLabel(c))}</span><span>${num(catalog.byCat.get(c).length)}</span></a>`).join('')}
@@ -1118,6 +1118,8 @@ addEventListener('online', () => toast('다시 온라인이에요!', 1800, { ico
 (async function start() {
   installInteractions();
   await loadState();
+  // v3 새 디자인: 예전 기본색(바이올렛)이면 새 기본색으로 한 번 바꿈
+  if (state.settings.uiv !== 3) { if (state.settings.accent === 'violet') state.settings.accent = 'astra'; state.settings.uiv = 3; save('settings'); }
   applyTheme();
   setAdBlock(state.settings.adblock);
   await loadCatalog();

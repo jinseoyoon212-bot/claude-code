@@ -1,8 +1,8 @@
 {
   "appId": "com.playnest.launcher",
-  "appName": "PlayNest",
+  "appName": "Astra Games",
   "webDir": "dist",
-  "backgroundColor": "#14121c",
+  "backgroundColor": "#111213",
   "android": {
     "allowMixedContent": false,
     "captureInput": true

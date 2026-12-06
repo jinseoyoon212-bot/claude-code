@@ -1,4 +1,4 @@
-// PlayNest Windows 앱 (Electron)
+// Astra Games Windows 앱 (Electron)
 // 앱 화면을 http://localhost:<고정포트> 로 띄웁니다: Firebase 로그인은 localhost 를 기본 허용 도메인으로 인정하고,
 // 포트가 고정이어야 저장된 기록(IndexedDB)이 실행할 때마다 유지됩니다.
 const { app, BrowserWindow, shell, Menu, ipcMain, net, session } = require('electron');
@@ -88,7 +88,7 @@ async function createWindow() {
   const port = await serve();
   const win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 380, minHeight: 600,
-    backgroundColor: '#14121c', title: 'PlayNest', autoHideMenuBar: true,
+    backgroundColor: '#111213', title: 'Astra Games', autoHideMenuBar: true,
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.cjs'), autoplayPolicy: 'no-user-gesture-required' },
   });
