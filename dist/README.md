@@ -9,6 +9,6 @@ GitHub에서 파일을 연 뒤 오른쪽 위 **Download raw file** 버튼으로 
 
 SHA-256
 ```
-e3f9d745162078b7ccea33fd4f8909dcb76bec6ee49e5f07e32e2a8d0c5d11fc  RealRacer-Android.apk
-f7599bcaabe7862c8eccd7095d70ff14d13c0545be958cb2a75c6b744e70cdc1  RealRacer-Windows.zip
+2a9bc7e343c587978df7b70800c1a4f3d4709b855d32a4733eb94c273ed6192a  RealRacer-Android.apk
+98bf9476d6b6949e2312a94887de68086d82e3d5e5e80b5e351ffc9d69ad66c1  RealRacer-Windows.zip
 ```

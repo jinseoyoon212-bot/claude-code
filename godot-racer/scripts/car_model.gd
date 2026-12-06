@@ -8,7 +8,7 @@ const MODEL_OFFSET := Vector3(0.0, -0.70, 0.0855)  # car-space position of the m
 const WHEEL_RADIUS := 0.384
 const WHEEL_NODES := ["WheelFrontL", "WheelFrontR", "WheelRearL", "WheelRearR"]  # FL, FR, RL, RR in game space
 # eye point of the central driving seat, in car space
-const COCKPIT_EYE := Vector3(0.0, 0.33, -0.06)
+const COCKPIT_EYE := Vector3(0.0, 0.28, -0.21)  # model (0, 0.98, 0.30): clear of the roof lining
 
 # Trademarked logo parts that are not covered by the model's licence.
 const HIDDEN := ["License Plate", "InteriorSteeringEmblem"]
