@@ -36,7 +36,7 @@ export const listGames = () => tx('games', 'readonly', (s) => s.getAll());
 export const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const freshDaily = () => ({ date: today(), plays: 0, seconds: 0, newGames: 0, cats: [], favs: 0, rates: 0, claimed: {}, checkin: false });
 
-export const DEFAULT_SETTINGS = { theme: 'dark', accent: 'violet', sound: true, haptic: true, motion: 'full', cardSize: 'm' };
+export const DEFAULT_SETTINGS = { theme: 'dark', accent: 'violet', sound: true, haptic: true, motion: 'full', cardSize: 'm', quality: 'auto', autoFull: null };
 
 // 저장되는 상태 (키 이름 = kv 키)
 const PERSIST = {

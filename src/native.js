@@ -1,0 +1,51 @@
+// 플랫폼별 기능 연결: Android(Capacitor 네이티브 플러그인), Windows(Electron preload), 그 외(브라우저 기본 기능)
+import { Capacitor, registerPlugin, CapacitorHttp } from '@capacitor/core';
+
+export const isAndroid = Capacitor.getPlatform() === 'android';
+export const desktop = window.playnestDesktop || null; // electron/preload.cjs
+export const isDesktopApp = Boolean(desktop);
+const GameView = isAndroid ? registerPlugin('GameView') : null;
+const safe = (p) => Promise.resolve(p).catch(() => {});
+
+// 상태 표시줄·내비게이션 바 숨기기 (Android 몰입 모드)
+export const setImmersive = (on) => GameView && safe(GameView.setImmersive({ on }));
+// 화면 방향: 'landscape' | 'portrait' | 'auto'
+export const setOrientation = (mode) => {
+  if (GameView) return safe(GameView.setOrientation({ mode }));
+  if (mode === 'auto') return safe(screen.orientation?.unlock?.());
+  return safe(screen.orientation?.lock?.(mode));
+};
+// 플레이 중 화면 꺼짐 방지
+let wakeLock = null;
+export async function keepAwake(on) {
+  if (GameView) return safe(GameView.keepAwake({ on }));
+  try {
+    if (on && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+    else { await wakeLock?.release(); wakeLock = null; }
+  } catch {}
+}
+// 외부 브라우저로 열기
+export function openExternal(url) {
+  if (desktop) return desktop.openExternal(url);
+  if (GameView) return safe(GameView.openExternal({ url }));
+  window.open(url, '_blank', 'noopener');
+}
+// 다른 사이트 HTML 가져오기 (CORS 제한을 피해서: 앱에서는 네이티브로 요청)
+export async function fetchText(url) {
+  if (desktop) return desktop.fetchText(url);
+  if (isAndroid) { const r = await CapacitorHttp.get({ url, responseType: 'text', headers: { Accept: 'text/html' } }); return typeof r.data === 'string' ? r.data : ''; }
+  const r = await fetch(url); return r.text();
+}
+
+// WebGL 지원 여부 (Unity·3D 게임에 필요)
+let glCache;
+export function webglInfo() {
+  if (glCache) return glCache;
+  const c = document.createElement('canvas');
+  const gl = c.getContext('webgl2') || c.getContext('webgl');
+  let renderer = '';
+  try { const ext = gl?.getExtension('WEBGL_debug_renderer_info'); renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; } catch {}
+  glCache = { ok: Boolean(gl), v2: Boolean(c.getContext && gl && 'drawBuffers' in gl), software: /swiftshader|llvmpipe|software/i.test(renderer), renderer };
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return glCache;
+}

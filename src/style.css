@@ -482,8 +482,32 @@ main { padding: 4px 0 calc(100px + var(--safe-b)); margin-left: var(--side); min
 .player-bar .icon-btn.on { background: var(--accent-2); }
 .player-bar .title { flex: 1; min-width: 0; font-weight: 800; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .player-bar .timer { color: #a9a3bd; font-variant-numeric: tabular-nums; font-size: 13px; padding: 0 6px; }
-.player iframe { flex: 1; width: 100%; border: 0; background: #000; }
-.player .loading { position: absolute; inset: 60px 0 0; display: grid; place-items: center; align-content: center; gap: 18px; pointer-events: none; color: #a9a3bd; font-size: 14px; }
+.player .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #000; }
+/* --k < 1 이면 작은 해상도로 그린 뒤 확대 (그래픽 품질 설정) */
+.player .stage iframe { position: absolute; left: 0; top: 0; border: 0; background: #000; display: block;
+  width: calc(100% * var(--k, 1)); height: calc(100% * var(--k, 1)); transform: scale(calc(1 / var(--k, 1))); transform-origin: 0 0; }
+.player.full .player-bar { display: none; }
+.p-float { display: none; position: absolute; z-index: 3; top: calc(10px + var(--safe-t)); left: 10px; width: 42px; height: 42px; border-radius: 14px; place-items: center;
+  background: rgba(15, 12, 24, 0.72); color: #fff; backdrop-filter: blur(8px); transition: opacity 0.4s var(--ease), transform 0.25s var(--ease); }
+.p-float .ms { width: 24px; height: 24px; }
+.player.full .p-float { display: grid; }
+.p-float.dim { opacity: 0.35; }
+/* 플레이 중에는 뒤 화면을 그리지 않아서 게임에 GPU를 몰아줌 */
+body.playing { overflow: hidden; }
+body.playing .aurora { display: none; }
+body.playing #view, body.playing .sidebar, body.playing header, body.playing .tabbar { visibility: hidden; }
+/* 게임 추가 */
+.url-row { display: flex; gap: 8px; }
+.url-row input { flex: 1; min-width: 0; }
+.drop small { font-size: 12px; opacity: 0.75; }
+.u-info { display: flex; gap: 12px; align-items: center; margin: 4px 0 14px; padding: 12px 14px; border-radius: 16px; background: var(--panel); font-size: 13px; line-height: 1.45; animation: viewIn 0.35s var(--ease) both; }
+.u-info > .ms { flex: none; width: 22px; height: 22px; color: var(--accent); }
+.u-info img { flex: none; width: 72px; height: 54px; object-fit: cover; border-radius: 10px; }
+.u-info b { display: block; }
+.u-info small { color: var(--muted); }
+.u-info.ok > .ms { color: #34d399; } .u-info.warn > .ms { color: #fbbf24; } .u-info.bad { color: #fca5a5; } .u-info.bad > .ms { color: #f87171; }
+.list-btn .lbl small { color: var(--muted); font-weight: 500; font-size: 12px; }
+.player .loading { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; align-content: center; gap: 18px; pointer-events: none; color: #a9a3bd; font-size: 14px; }
 .spinner { width: 48px; height: 48px; margin: 0 auto; border-radius: 50%; border: 4px solid rgba(255, 255, 255, 0.12); border-top-color: var(--accent); animation: squish 0.9s linear infinite; }
 @keyframes squish { to { transform: rotate(360deg); } }
 .player.immersive .player-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; transform: translateY(-100%); transition: transform 0.4s var(--spring); }
@@ -596,3 +620,5 @@ h1, h2, h3, .hero-info h2, .card .name, .stat b, .board .sc, .chart em, .player-
   .game-actions .btn.big { flex: 1 0 100%; }
   .game-body { padding: 0 16px; }
 }
+.list-btn.stack { flex-wrap: wrap; row-gap: 10px; }
+.list-btn.stack .opt-row { width: 100%; }

@@ -191,14 +191,17 @@ export async function publishGame(meta, file, thumb) {
   if (!user) throw new Error('공개하려면 로그인해 주세요.');
   const { db, f, st, s } = await firebase();
   const ref = f.doc(f.collection(db, 'community'));
-  const ext = meta.kind === 'zip' ? 'zip' : 'html';
-  const path = `community/${ref.id}/game.${ext}`;
-  await s.uploadBytes(s.ref(st, path), file);
   let thumbUrl = null;
   if (thumb) { const tr = s.ref(st, `community/${ref.id}/thumb.jpg`); await s.uploadBytes(tr, thumb); thumbUrl = await s.getDownloadURL(tr); }
-  const fileUrl = await s.getDownloadURL(s.ref(st, path));
-  await f.setDoc(ref, { title: meta.title, category: meta.category, desc: meta.desc || '', kind: meta.kind, size: file.size,
-    fileUrl, thumbUrl, owner: user.uid, ownerName: user.name, createdAt: f.serverTimestamp() });
+  // 웹 주소 게임: 파일 없이 주소만 공유
+  let fileUrl = null;
+  if (meta.kind !== 'url') {
+    const path = `community/${ref.id}/game.${meta.kind === 'zip' ? 'zip' : 'html'}`;
+    await s.uploadBytes(s.ref(st, path), file);
+    fileUrl = await s.getDownloadURL(s.ref(st, path));
+  }
+  await f.setDoc(ref, { title: meta.title, category: meta.category, desc: meta.desc || '', kind: meta.kind, size: file?.size || 0,
+    fileUrl, url: meta.kind === 'url' ? meta.url : null, thumbUrl, owner: user.uid, ownerName: user.name, createdAt: f.serverTimestamp() });
   return ref.id;
 }
 

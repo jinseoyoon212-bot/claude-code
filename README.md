@@ -14,14 +14,15 @@
 | 홈 | 자동 슬라이드 히어로, 출석 체크, 오늘의 미션, 이어서 플레이, 맞춤 추천, 오늘의 TOP 10, 카테고리 타일, 인기 태그 |
 | 맞춤 추천 | 첫 실행 때 고른 장르, 플레이 기록, 👍/👎, 즐겨찾기를 바탕으로 매일 새로 추천 |
 | 게임 페이지 | 독립 화면. 큰 썸네일, 설명, 태그, 좋아요/싫어요, 즐겨찾기, 컬렉션 담기, 공유, 게임별 랭킹, 비슷한 게임 12개 |
-| 플레이어 | 다시 시작, 즐겨찾기, 공유, 전체 화면(F). 창이 안 보일 때는 플레이 시간이 멈춤. 45초 이상 플레이하면 평가를 물어봄 |
+| 플레이어 | 다시 시작, 즐겨찾기, 공유, **전체 화면**(F / Esc로 해제). Android는 상태바·내비게이션 바까지 숨기고 게임 방향(가로/세로)으로 자동 회전, 회전 버튼 제공. 플레이 중 화면 꺼짐 방지. 45초 이상 플레이하면 평가를 물어봄 |
+| Unity·3D 최적화 | Windows: GPU 차단 목록 무시, GPU가 없으면 소프트웨어 WebGL로 대신 실행, 노트북은 고성능 GPU 사용. Android: 하드웨어 가속·큰 메모리·웹뷰 렌더러 우선순위, 게임 안 전체 화면 지원. 공통: 플레이 중에는 뒤 화면을 그리지 않음, **그래픽 품질**(자동/고화질/균형/성능) 설정 |
 | 랜덤 룰렛 | 🎲 버튼이나 R 키. 카테고리를 고르고 슬롯처럼 돌려서 게임 뽑기 |
 | 컬렉션 | 나만의 게임 모음 만들기(이름·아이콘), 컬렉션 안에서 랜덤 플레이 |
 | 성장 | XP/레벨, 업적 20개, 일일 미션 3개, 연속 출석 보너스. 달성하면 폭죽과 효과음 |
 | 랭킹 | 전체 XP 랭킹(1~3위 시상대), 내 기록, 업적 탭 |
 | 통계 | 최근 7일 플레이 시간 차트, 많이 한 카테고리 |
-| 오프라인 | 업로드한 게임과 커뮤니티 게임을 기기에 저장해 인터넷 없이 실행 |
-| 업로드 | `.html` 또는 `.zip` 업로드, 커뮤니티 공개, 점수 연동 API |
+| 게임 추가 | ① **웹 주소** 붙여넣기 (제목·설명·썸네일 자동 읽기) ② **.html / .zip 파일** ③ **게임 폴더** (Unity WebGL 빌드 폴더 그대로). 커뮤니티 공개, 점수 연동 API |
+| 오프라인 | 파일·폴더로 올린 게임과 커뮤니티 게임을 기기에 저장해 인터넷 없이 실행. Unity의 `.br`/`.gz` 압축 파일은 올릴 때 미리 풀어 둠. 게임의 localStorage 저장도 유지 |
 | 로그인 | 이메일 가입/로그인/비밀번호 재설정, 구글 로그인 |
 | 꾸미기 | 다크/블랙/라이트 테마, 포인트 색 6가지, 카드 크기, 애니메이션 강도, 효과음·진동 켜고 끄기, 프로필 이모지 아바타와 닉네임 |
 | 백업 | 기록·컬렉션·설정을 JSON 파일로 저장하거나 복사, 다른 기기에서 복원 |
@@ -40,7 +41,7 @@
 ```bash
 npm ci
 npm run dev            # 브라우저에서 개발
-npm run dist:win       # Windows: release/PlayNest Setup 2.1.0.exe (설치형) + PlayNest-2.1.0-portable.exe
+npm run dist:win       # Windows: release/PlayNest Setup 2.2.0.exe (설치형) + PlayNest-2.2.0-portable.exe
 npm run dist:android   # Android: android/app/build/outputs/apk/release/app-release.apk  (Android SDK 필요)
 ```
 
@@ -74,20 +75,33 @@ window.parent.postMessage({ type: 'playnest:score', score: 1234 }, '*');
 
 업로드 게임은 런처와 분리된 sandbox iframe에서 실행됩니다. 그래서 게임 코드가 로그인 정보나 저장된 기록에 접근할 수 없습니다.
 
+### 업로드 게임 실행 방식 (`src/runner.js`)
+
+게임 파일을 iframe 안의 **가상 파일 시스템**으로 넘깁니다. iframe 안의 작은 스크립트가 `fetch`, `XMLHttpRequest`, `<script src>`, `<img src>`, `new Audio()`, CSS `url()` 요청을 가로채서 저장된 파일로 연결합니다. 그래서 Unity처럼 코드에서 `"Build/" + 파일명`으로 경로를 만드는 엔진도 그대로 동작합니다.
+
+- 지원: Unity WebGL(2020 이후, `.br`/`.gz`/압축 없음), Construct, Phaser, Cocos, 일반 HTML5
+- 한계: sandbox라서 IndexedDB를 쓸 수 없습니다. 그래서 **Unity의 PlayerPrefs 저장은 다시 실행하면 사라집니다** (localStorage를 쓰는 게임은 유지됨). 멀티스레드(SharedArrayBuffer) 빌드는 실행되지 않습니다.
+
+### 웹 주소 게임
+
+- Windows 앱은 사이트가 "다른 사이트 안에 넣기"를 막아 두어도(X-Frame-Options) 플레이어 안에서 엽니다.
+- Android·브라우저에서 막힌 사이트는 플레이어의 **브라우저로 열기** 버튼을 쓰세요.
+
 ## 구조
 
 ```
-src/main.js      화면(홈/검색/내 게임/컬렉션/랭킹/나/게임 페이지), 플레이어, 룰렛, 업로드, 백업
+src/main.js      화면(홈/검색/내 게임/컬렉션/랭킹/나/게임 페이지), 플레이어, 게임 추가, 플레이어, 룰렛, 업로드, 백업
 src/features.js  업적, 일일 미션, 추천, 비슷한 게임, 컬렉션, 통계
 src/ui.js        아이콘, 토스트, 시트, 효과음, 진동, 폭죽, 테마
 src/icons.js     Material Symbols Rounded 아이콘 (scripts/gen-icons.mjs로 생성)
 src/catalog.js   게임 목록 로드·검색·추천·새 게임 갱신
 src/cloud.js     로그인, 리더보드, 커뮤니티 (Firebase / 로컬 모드)
-src/offline.js   업로드 .html/.zip → 오프라인 실행 문서로 변환
+src/runner.js    업로드 게임 패키지(.html/.zip/폴더) + 가상 파일 시스템 실행기
+src/native.js    Android 네이티브(몰입 모드·회전·화면 켜짐) / Windows(preload) 연결
 src/store.js     IndexedDB (기록, 즐겨찾기, 오프라인 게임 파일)
 src/style.css    디자인 + 부드러운 애니메이션
-electron/        Windows 앱
-android/         Android 앱 (Capacitor)
+electron/        Windows 앱 (main.cjs: GPU 설정·로컬 서버, preload.cjs)
+android/         Android 앱 (Capacitor) + GamePlugin.java(몰입 모드·회전), GameChromeClient.java(게임 안 전체 화면)
 scripts/fetch-catalog.mjs  게임 목록 생성
 scripts/gen-icons.mjs      아이콘 모음 생성 (node scripts/gen-icons.mjs)
 public/icon.svg            로고 원본

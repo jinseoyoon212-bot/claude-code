@@ -11,7 +11,8 @@ info lock logout check add edit wifi_off wifi celebration bar_chart military_tec
 star rocket_launch extension videogame_asset toys checkroom sports_motorsports explore target swords
 sports_basketball touch_app sports_mma groups accessibility_new view_in_ar skillet sports_soccer child_care diamond
 stadia_controller language smart_toy link content_copy check_circle error waving_hand visibility sentiment_satisfied
-grid_view keyboard_arrow_down hourglass_top cards photo_library`.split(/\s+/);
+grid_view keyboard_arrow_down hourglass_top cards photo_library
+mobile_rotate open_in_new folder_open html content_paste speed description`.split(/\s+/);
 
 const out = {};
 for (const n of NAMES) {

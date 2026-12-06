@@ -1,7 +1,7 @@
 // PlayNest Windows 앱 (Electron)
 // 앱 화면을 http://localhost:<고정포트> 로 띄웁니다: Firebase 로그인은 localhost 를 기본 허용 도메인으로 인정하고,
 // 포트가 고정이어야 저장된 기록(IndexedDB)이 실행할 때마다 유지됩니다.
-const { app, BrowserWindow, shell, Menu } = require('electron');
+const { app, BrowserWindow, shell, Menu, ipcMain, net, session } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,6 +9,15 @@ const path = require('node:path');
 const PORTS = [41730, 41731, 41732];
 const ROOT = path.join(__dirname, '..', 'dist');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
+
+// ───── 게임(특히 Unity WebGL) 실행을 위한 GPU 설정 ─────
+// 1) 그래픽 드라이버가 Chromium 차단 목록에 있어도 GPU 가속을 씀
+// 2) GPU를 아예 못 쓰는 PC(원격 데스크톱, 가상 머신, 오래된 드라이버)에서는 소프트웨어 WebGL(SwiftShader)로 대신 실행
+//    → 최신 Chromium은 이 대체 실행을 기본으로 꺼 두어서 "Your browser does not support WebGL" 이 뜸
+// 3) 노트북에서는 내장 그래픽 대신 고성능(외장) GPU를 사용
+for (const sw of ['ignore-gpu-blocklist', 'enable-gpu-rasterization', 'enable-zero-copy', 'enable-unsafe-swiftshader', 'force_high_performance_gpu']) app.commandLine.appendSwitch(sw);
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // 게임 사운드·광고 영상 자동 재생
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=4096'); // 큰 Unity 게임용 메모리
 
 // 구글 로그인 창이 "안전하지 않은 브라우저"로 막히지 않게 일반 Chrome 으로 보이게 함
 app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|playnest)\/\S+/gi, '');
@@ -34,13 +43,43 @@ function serve() {
   });
 }
 
+const isWeb = (u) => /^https?:\/\//i.test(u);
+// 업로드 화면에서 웹 주소를 넣으면 제목·썸네일을 읽어 오기 위한 요청 (5MB, 15초 제한)
+ipcMain.handle('pn:fetch-text', async (_e, url) => {
+  if (!isWeb(url)) throw new Error('http(s) 주소만 열 수 있어요');
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await net.fetch(url, { signal: ctrl.signal, headers: { Accept: 'text/html,*/*' } });
+    const text = await res.text();
+    return text.slice(0, 5 * 1024 * 1024);
+  } finally { clearTimeout(t); }
+});
+ipcMain.handle('pn:open-external', (_e, url) => { if (isWeb(url)) shell.openExternal(url); });
+
+// 사용자가 추가한 게임 사이트가 "다른 사이트 안에 넣기 금지"(X-Frame-Options / CSP frame-ancestors)로
+// 막혀 있어도 런처 플레이어(iframe) 안에서 열리게 함. 페이지 전체가 아니라 iframe 응답에만 적용.
+function allowFraming() {
+  session.defaultSession.webRequest.onHeadersReceived({ urls: ['http://*/*', 'https://*/*'] }, (d, cb) => {
+    if (d.resourceType !== 'subFrame') return cb({});
+    const h = {};
+    for (const [k, v] of Object.entries(d.responseHeaders || {})) {
+      const key = k.toLowerCase();
+      if (key === 'x-frame-options') continue;
+      if (key === 'content-security-policy') { h[k] = v.map((x) => x.replace(/frame-ancestors[^;]*;?/gi, '')); continue; }
+      h[k] = v;
+    }
+    cb({ responseHeaders: h });
+  });
+}
+
 async function createWindow() {
+  allowFraming();
   const port = await serve();
   const win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 380, minHeight: 600,
     backgroundColor: '#14121c', title: 'PlayNest', autoHideMenuBar: true,
     icon: path.join(__dirname, 'icon.png'),
-    webPreferences: { contextIsolation: true, sandbox: true },
+    webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.cjs'), autoplayPolicy: 'no-user-gesture-required' },
   });
   Menu.setApplicationMenu(null);
   win.webContents.setWindowOpenHandler(({ url }) => {

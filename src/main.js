@@ -2,7 +2,8 @@ import './style.css';
 import { state, save, today, loadState, totals, recordPlay, recordScore, toggleFavorite, rate, checkIn, saveGame, loadGame, deleteGame, kvGet, kvSet, kvAll, DEFAULT_SETTINGS } from './store.js';
 import { catalog, loadCatalog, refreshCatalog, dailyPicks, search, catLabel } from './catalog.js';
 import * as cloud from './cloud.js';
-import { buildSrcdoc, inspectZip, makeThumb } from './offline.js';
+import { packFromZip, packFromFiles, packFromHtml, packFromRecord, packToZip, mountPackage, makeThumb, SHIM_DOC } from './runner.js';
+import { isAndroid, isDesktopApp, setImmersive, setOrientation, keepAwake, openExternal, fetchText, webglInfo } from './native.js';
 import * as F from './features.js';
 import { $, $$, esc, num, fmtTime, icon, ICON, ACCENTS, applyTheme, sfx, haptic, toast, achievementToast, openSheet, pushOverlay, closeTop, dropOverlays, overlayCount, confetti, installInteractions } from './ui.js';
 
@@ -33,8 +34,11 @@ function avatarHTML(u, cls = '', id = '') {
 const thumbCache = new Map();
 const communityCache = new Map();
 function offlineToGame(m) {
-  if (!thumbCache.has(m.key)) thumbCache.set(m.key, m.thumb ? URL.createObjectURL(m.thumb) : '');
-  return { ...m, thumb: thumbCache.get(m.key), online: false, offline: true, tags: m.source === 'community' ? '커뮤니티' : '업로드', search: m.title.toLowerCase() };
+  if (!thumbCache.has(m.key)) thumbCache.set(m.key, m.thumbUrl || (m.thumb ? URL.createObjectURL(m.thumb) : ''));
+  const base = { ...m, thumb: thumbCache.get(m.key), mine: true, search: m.title.toLowerCase() };
+  // 웹 주소로 추가한 게임: 인터넷으로 실행
+  if (m.kind === 'url') return { ...base, online: true, offline: false, link: true, tags: '' };
+  return { ...base, online: false, offline: true, tags: m.source === 'community' ? '커뮤니티' : '업로드' };
 }
 function getGame(key) {
   if (catalog.byKey.has(key)) return catalog.byKey.get(key);
@@ -49,7 +53,7 @@ function cardHTML(g, variant = 'wide', i = 0, extra = '') {
   const fav = state.favorites.includes(g.key);
   const st = state.stats[g.key];
   const img = g.thumb ? `<img src="${esc(g.thumb)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />` : `<div class="placeholder-thumb">${esc((g.title[0] || '?').toUpperCase())}</div>`;
-  const badges = (g.offline ? '<span class="badge offline">오프라인</span>' : newKeys.has(g.key) ? '<span class="badge new">NEW</span>' : '')
+  const badges = (g.offline ? '<span class="badge offline">오프라인</span>' : g.link ? '<span class="badge offline">링크</span>' : newKeys.has(g.key) ? '<span class="badge new">NEW</span>' : '')
     + (fav ? `<span class="badge fav">${icon('favorite')}</span>` : '')
     + (st && variant === 'square' ? `<span class="badge played">${fmtTime(st.seconds)}</span>` : '');
   const inner = `<div class="thumb">${badges}${img}<span class="play-hint">${ICON.play}</span></div><div class="name">${esc(g.title)}</div>${variant === 'wide' || variant === 'grid-card' ? `<div class="cat">${catEmoji(g.category)} ${esc(catLabel(g.category))}</div>` : ''}`;
@@ -128,7 +132,8 @@ function renderGame(params) {
   const inColl = state.collections.some((c) => c.keys.includes(key));
   const art = g.thumb ? `<img src="${esc(g.thumb)}" alt="" referrerpolicy="no-referrer" />` : `<div class="placeholder-thumb">${esc(g.title[0] || '?')}</div>`;
   const tags = g.tags && !g.offline ? g.tags.split(',').map((t) => t.trim()).filter((t) => t && !/^html5?$|^mobile$/i.test(t)).slice(0, 8) : [];
-  const playLabel = g.community && !g.offline ? `${icon('download')} 저장하고 플레이` : `${icon('play_arrow')} 플레이`;
+  const needsDownload = g.community && !g.offline && g.kind !== 'url';
+  const playLabel = needsDownload ? `${icon('download')} 저장하고 플레이` : `${icon('play_arrow')} 플레이`;
   view.innerHTML = `<div class="game-page">
     <div class="game-top"><button class="btn ghost sm press" id="g-back">${icon('arrow_back')} 뒤로</button>
       <span class="crumb">${catEmoji(g.category)} <a href="#/search?cat=${encodeURIComponent(g.category)}">${esc(catLabel(g.category))}</a></span></div>
@@ -136,7 +141,7 @@ function renderGame(params) {
       <div class="hero-bg" style="background-image:url('${esc(g.thumb || '')}')"></div>
       <div class="game-art">${art}<button class="big-play press" id="g-big" aria-label="플레이">${icon('play_arrow')}</button></div>
       <div class="game-info">
-        <span class="kicker">${catEmoji(g.category)} ${esc(catLabel(g.category))} · ${g.offline ? `${icon('inventory_2')} 오프라인` : `${icon('public')} 온라인`}</span>
+        <span class="kicker">${catEmoji(g.category)} ${esc(catLabel(g.category))} · ${g.offline ? `${icon('inventory_2')} 오프라인${g.engine ? ' · ' + esc(g.engine) : ''}` : g.link ? `${icon('link')} 웹 링크` : `${icon('public')} 온라인`}</span>
         <h1>${esc(g.title)}</h1>
         <div class="meta">${st ? `<span>${icon('sports_esports')} ${num(st.plays)}회 플레이</span><span>${icon('timer')} ${fmtTime(st.seconds)}</span>` : `<span>${icon('kid_star')} 처음 해봐요</span>`}
           ${st?.best != null ? `<span>${icon('trophy')} 최고 ${num(st.best)}점</span>` : ''}${g.ownerName ? `<span>${icon('person')} ${esc(g.ownerName)}</span>` : ''}${g.w && g.h ? `<span>${icon(g.w >= g.h ? 'fullscreen' : 'grid_view')} ${g.w >= g.h ? '가로' : '세로'} 화면</span>` : ''}</div>
@@ -155,7 +160,8 @@ function renderGame(params) {
       <div>
         ${tags.length ? `<div class="chips wrap" style="padding:18px 0 0">${tags.map((t) => `<a class="chip press" href="#/search?q=${encodeURIComponent(t)}">${icon('tag')} ${esc(t)}</a>`).join('')}</div>` : ''}
         ${!g.offline && !g.community ? `<div class="section-head" style="padding:0;margin-top:26px"><span class="emoji">${icon('grid_view')}</span><h2>비슷한 게임</h2></div><div class="grid" id="g-similar" style="padding:0"></div>` : ''}
-        ${g.offline ? `<button class="btn danger press" id="g-del" style="margin-top:20px">${icon('delete')} 기기에서 삭제</button>` : ''}
+        ${g.link ? `<p class="note" style="margin-top:20px">${icon('link')} ${esc(g.url)}</p>` : ''}
+        ${g.mine ? `<button class="btn danger press" id="g-del" style="margin-top:${g.link ? 8 : 20}px">${icon('delete')} ${g.link ? '목록에서 삭제' : '기기에서 삭제'}</button>` : ''}
       </div>
       <aside>
         <div class="card-box"><h3>${icon('trophy')} 이 게임 랭킹</h3><div id="g-board"><p class="note">불러오는 중…</p></div></div>
@@ -167,7 +173,7 @@ function renderGame(params) {
       </aside>
     </div></div>`;
 
-  const go = async () => { if (g.community && !g.offline) await downloadCommunity(g); else play(key); };
+  const go = async () => { if (needsDownload) await downloadCommunity(g); else play(key); };
   $('#g-back').onclick = goBack;
   $('#g-play').onclick = go; $('#g-big').onclick = go;
   $('#g-fav').onclick = async (e) => {
@@ -191,7 +197,7 @@ function renderGame(params) {
   const del = $('#g-del');
   if (del) del.onclick = async () => {
     if (!confirm(`'${g.title}'을(를) 이 기기에서 삭제할까요?`)) return;
-    await deleteGame(key);
+    await deleteGame(key); kvSet('ls:' + key, null);
     state.offline = state.offline.filter((x) => x.key !== key);
     toast('삭제했어요', 1800, { icon: 'delete' }); location.hash = '#/library?tab=offline';
   };
@@ -243,10 +249,11 @@ async function downloadCommunity(g) {
   if (!navigator.onLine) return toast('인터넷 연결이 필요해요.', 2000, { icon: 'wifi_off' });
   toast('다운로드 중…', 1500, { icon: '⬇️' });
   try {
-    const data = await (await fetch(g.fileUrl)).blob();
+    const file = await (await fetch(g.fileUrl)).blob();
     const thumb = g.thumbUrl ? await (await fetch(g.thumbUrl)).blob().catch(() => null) : await makeThumb(g.title);
+    const pkg = g.kind === 'zip' ? await packFromZip(file) : await packFromHtml(file);
     const key = 'cm:' + g.id;
-    const rec = { key, title: g.title, category: g.category, desc: g.desc, kind: g.kind, data, thumb, size: data.size, addedAt: Date.now(), source: 'community', ownerName: g.ownerName };
+    const rec = { key, title: g.title, category: g.category, desc: g.desc, kind: 'pkg', entry: pkg.entry, data: pkg.files, engine: pkg.engine, thumb, size: pkg.size, addedAt: Date.now(), source: 'community', ownerName: g.ownerName };
     await saveGame(rec);
     const { data: _d, ...meta } = rec; state.offline.unshift(meta);
     toast('저장 완료! 이제 오프라인에서도 플레이할 수 있어요', 2400, { icon: 'check_circle' });
@@ -256,6 +263,16 @@ async function downloadCommunity(g) {
 }
 
 // ───────────── 플레이어 ─────────────
+// 그래픽 품질: 게임이 그리는 화면 크기를 줄였다가 확대해서 보여줌 → 그려야 할 픽셀 수가 줄어 무거운 3D(Unity) 게임이 빨라짐
+const QUALITY = { high: 1, balanced: 0.8, low: 0.62 };
+function renderScale() {
+  const q = state.settings.quality;
+  if (q === 'auto') return isAndroid && devicePixelRatio > 2.2 ? 0.85 : 1;
+  return QUALITY[q] || 1;
+}
+const autoFull = () => state.settings.autoFull ?? isAndroid;
+let adHintShown = false, fsExitAt = 0;
+
 async function play(key) {
   const g = getGame(key);
   if (!g) return;
@@ -264,26 +281,81 @@ async function play(key) {
   const el = document.createElement('div');
   el.className = 'player';
   const fav = state.favorites.includes(key);
+  const landscape = g.w && g.h ? g.w >= g.h : null;
   el.innerHTML = `<div class="player-bar">
       <button class="icon-btn press" id="p-close" aria-label="닫기">${ICON.back}</button>
       <div class="title">${esc(g.title)}</div><span class="timer" id="p-time">0:00</span>
+      ${isAndroid ? `<button class="icon-btn press" id="p-rotate" title="화면 회전">${icon('mobile_rotate')}</button>` : ''}
+      ${g.link ? `<button class="icon-btn press" id="p-ext" title="브라우저로 열기">${icon('open_in_new')}</button>` : ''}
       <button class="icon-btn press" id="p-restart" title="다시 시작">${ICON.restart}</button>
       <button class="icon-btn press ${fav ? 'on' : ''}" id="p-fav" title="즐겨찾기">${ICON.heart}</button>
       <button class="icon-btn press" id="p-share" title="공유">${ICON.share}</button>
       <button class="icon-btn press" id="p-full" title="전체 화면 (F)">${ICON.full}</button></div>
-    <div class="loading"><div class="spinner"></div><span>${catEmoji(g.category)} 게임 불러오는 중…</span></div>`;
+    <div class="stage" id="p-stage"><div class="loading"><div class="spinner"></div><span id="p-msg">${catEmoji(g.category)} 게임 불러오는 중…</span></div></div>
+    <button class="p-float press" id="p-exit" aria-label="전체 화면 끝내기">${icon('fullscreen_exit')}</button>`;
+  const stage = $('#p-stage', el);
   const frame = document.createElement('iframe');
-  frame.allow = 'autoplay; fullscreen; gamepad; accelerometer; gyroscope; clipboard-write';
+  frame.allow = 'autoplay; fullscreen; gamepad; accelerometer; gyroscope; clipboard-write; screen-wake-lock; xr-spatial-tracking';
   frame.setAttribute('allowfullscreen', '');
-  let srcdoc = null;
-  if (g.online) frame.src = g.url;
-  else {
-    frame.sandbox = 'allow-scripts allow-pointer-lock allow-popups allow-forms allow-modals allow-orientation-lock';
-    try { srcdoc = await buildSrcdoc(await loadGame(key)); frame.srcdoc = srcdoc; } catch (e) { return toast('게임을 열 수 없어요: ' + e.message); }
+  const k = renderScale();
+  if (k < 1) stage.style.setProperty('--k', k);
+  stage.append(frame); root.append(el);
+  document.body.classList.add('playing');
+  sfx.open(); keepAwake(true);
+
+  // ── 전체 화면: 위쪽 막대를 숨기고 게임만 꽉 차게. PC는 창도 전체 화면, Android는 상태바/내비게이션 바까지 숨기고 게임 방향으로 회전
+  let full = false, fadeT;
+  const exitBtn = $('#p-exit', el);
+  const nudge = () => { exitBtn.classList.remove('dim'); clearTimeout(fadeT); fadeT = setTimeout(() => exitBtn.classList.add('dim'), 2500); };
+  const setFull = (on) => {
+    if (full === on) return; full = on;
+    el.classList.toggle('full', on);
+    $('#p-full', el).innerHTML = icon(on ? 'fullscreen_exit' : 'fullscreen');
+    if (on) {
+      if (!isAndroid && !document.fullscreenElement) el.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+      setImmersive(true);
+      if (isAndroid && landscape != null) setOrientation(landscape ? 'landscape' : 'portrait');
+      nudge();
+    } else {
+      fsExitAt = Date.now();
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      setImmersive(false); if (isAndroid) setOrientation('auto');
+    }
+  };
+  const onFs = () => { if (!document.fullscreenElement && full && !isAndroid) setFull(false); };
+  document.addEventListener('fullscreenchange', onFs);
+  exitBtn.onclick = () => (exitBtn.classList.contains('dim') ? nudge() : setFull(false));
+  el.addEventListener('pointerdown', (e) => { if (full && e.clientY < 80) nudge(); });
+  if (autoFull()) setFull(true); // 클릭 직후에 호출해야 브라우저가 전체 화면을 허락함
+
+  // ── 게임 로드
+  let pkg = null, unmount = null;
+  const done = () => $('.loading', el)?.remove();
+  frame.onload = done;
+  if (g.online) {
+    frame.src = g.url;
+    if (!g.link && !adHintShown) { adHintShown = true; setTimeout(() => toast('게임 시작 전에 광고가 나올 수 있어요. 광고가 끝나면 게임이 이어져요', 3600, { icon: 'info' }), 1500); }
+  } else {
+    // 업로드 게임: 런처와 분리된 sandbox 에서 실행 (allow-same-origin 없음)
+    frame.sandbox = 'allow-scripts allow-pointer-lock allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-orientation-lock allow-downloads';
+    try {
+      const rec = await loadGame(key);
+      if (!rec) throw new Error('저장된 파일을 찾지 못했어요');
+      if (rec.kind === 'pkg') pkg = { entry: rec.entry, files: rec.data };
+      else {
+        // 예전 버전에서 저장한 게임은 한 번만 새 형식으로 변환
+        $('#p-msg', el).textContent = '처음 한 번만 게임 파일을 정리하는 중…';
+        pkg = await packFromRecord(rec);
+        const up = { ...rec, kind: 'pkg', entry: pkg.entry, data: pkg.files, engine: pkg.engine, size: pkg.size };
+        await saveGame(up);
+        const i = state.offline.findIndex((o) => o.key === key); if (i >= 0) { const { data, ...m } = up; state.offline[i] = m; }
+      }
+      unmount = mountPackage(frame, pkg, { ls: await kvGet('ls:' + key, null), onSave: (d) => kvSet('ls:' + key, d) });
+    } catch (e) { toast('게임을 열 수 없어요: ' + e.message, 3600, { icon: 'error' }); closeTop(); return; }
   }
-  frame.onload = () => $('.loading', el)?.remove();
-  el.append(frame); root.append(el);
-  sfx.open();
+  // 3D 게임에 필요한 WebGL 이 꺼져 있으면 알려 줌
+  const gl = webglInfo();
+  if (!gl.ok) setTimeout(() => toast('이 기기에서 WebGL(3D 그래픽)을 쓸 수 없어 Unity·3D 게임이 실행되지 않을 수 있어요. 그래픽 드라이버를 업데이트해 주세요.', 6000, { icon: 'error' }), 800);
 
   // 화면이 보일 때만 시간 측정 (창을 내리면 멈춤)
   let active = 0, last = Date.now();
@@ -300,18 +372,30 @@ async function play(key) {
     cloud.pushScore(key, score, profileInfo()).catch(() => {});
   };
   addEventListener('message', onMsg);
-  const onKey = (e) => { if (e.key === 'f' || e.key === 'F') $('#p-full', el).click(); };
+  const onKey = (e) => {
+    if (e.key === 'Escape' && full) { setFull(false); return; }
+    if ((e.key === 'f' || e.key === 'F') && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) setFull(!full);
+  };
   addEventListener('keydown', onKey);
 
   $('#p-close', el).onclick = closeTop;
-  $('#p-restart', el).onclick = () => { if (srcdoc) frame.srcdoc = srcdoc; else frame.src = g.url; toast('다시 시작!', 1200, { icon: 'refresh' }); };
+  $('#p-full', el).onclick = () => setFull(!full);
+  let rot = landscape ? 'landscape' : 'portrait';
+  $('#p-rotate', el)?.addEventListener('click', () => { rot = rot === 'landscape' ? 'portrait' : 'landscape'; setOrientation(rot); toast(rot === 'landscape' ? '가로 화면' : '세로 화면', 1200, { icon: 'mobile_rotate' }); });
+  $('#p-ext', el)?.addEventListener('click', () => openExternal(g.url));
+  $('#p-restart', el).onclick = () => {
+    if (pkg) frame.srcdoc = SHIM_DOC + `<!--${Date.now()}-->`; else frame.src = g.url;
+    toast('다시 시작!', 1200, { icon: 'refresh' });
+  };
   $('#p-fav', el).onclick = async (e) => { const on = await toggleFavorite(key); e.currentTarget.classList.toggle('on', on); toast(on ? '즐겨찾기 추가' : '즐겨찾기 해제', 1400, { icon: 'favorite' }); };
   $('#p-share', el).onclick = () => shareGame(g);
-  $('#p-full', el).onclick = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.().catch(() => {}));
   const before = totals().level;
   pushOverlay(async () => {
-    clearInterval(tick); removeEventListener('message', onMsg); removeEventListener('keydown', onKey);
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    clearInterval(tick); clearTimeout(fadeT); removeEventListener('message', onMsg); removeEventListener('keydown', onKey);
+    document.removeEventListener('fullscreenchange', onFs);
+    setFull(false); keepAwake(false); unmount?.();
+    document.body.classList.remove('playing');
+    frame.src = 'about:blank'; // 게임을 바로 멈추고 메모리 반환
     el.classList.add('out'); setTimeout(() => el.remove(), 250); sfx.close();
     const secs = active / 1000;
     if (secs >= 10) {
@@ -506,7 +590,7 @@ function collageHTML(c) {
 }
 async function renderLibrary(params) {
   const tab = params.get('tab') || 'recent';
-  const tabs = [['recent', `${icon('history')} 최근`], ['fav', `${icon('favorite')} 즐겨찾기`], ['coll', `${icon('folder')} 컬렉션`], ['liked', `${icon('thumb_up')} 좋아요`], ['offline', `${icon('inventory_2')} 오프라인`], ['community', `${icon('public')} 커뮤니티`]];
+  const tabs = [['recent', `${icon('history')} 최근`], ['fav', `${icon('favorite')} 즐겨찾기`], ['coll', `${icon('folder')} 컬렉션`], ['liked', `${icon('thumb_up')} 좋아요`], ['offline', `${icon('inventory_2')} 업로드`], ['community', `${icon('public')} 커뮤니티`]];
   view.innerHTML = `${segHTML(tabs, tab)}
     <div style="padding:4px 24px 0;display:flex;gap:10px;flex-wrap:wrap"><button class="btn press" id="up-btn">${ICON.upload} 게임 업로드</button>${tab === 'recent' && state.recent.length ? '<button class="btn ghost press" id="clear-recent">기록 지우기</button>' : ''}</div>
     <div id="lib"></div>`;
@@ -524,7 +608,7 @@ async function renderLibrary(params) {
   }
   if (tab === 'offline') {
     const size = state.offline.reduce((a, g) => a + (g.size || 0), 0);
-    infiniteGrid(lib, state.offline.map(offlineToGame), emptyBox(`${icon('inventory_2')}`, '오프라인 게임이 없어요', '.html 또는 .zip 게임을 올리거나 커뮤니티 게임을 저장하면 인터넷 없이 플레이할 수 있어요.'));
+    infiniteGrid(lib, state.offline.map(offlineToGame), emptyBox(`${icon('inventory_2')}`, '업로드한 게임이 없어요', '웹사이트 주소를 붙여 넣거나, .html / .zip 파일, 게임 폴더를 올려 보세요. 파일로 올린 게임은 인터넷 없이도 실행돼요.', `<button class="btn press" onclick="document.getElementById('up-btn').click()">${icon('upload')} 게임 업로드</button>`));
     if (state.offline.length) lib.insertAdjacentHTML('afterbegin', `<p class="sub" style="margin:14px 0 4px">${state.offline.length}개 · ${(size / 1048576).toFixed(1)}MB 사용 중</p>`);
   }
   if (tab === 'community') {
@@ -535,7 +619,7 @@ async function renderLibrary(params) {
       const games = list.map((d) => {
         const local = state.offline.find((o) => o.key === 'cm:' + d.id);
         if (local) return offlineToGame(local);
-        const g = { key: 'cmr:' + d.id, id: d.id, title: d.title, category: d.category, desc: d.desc, thumb: d.thumbUrl, thumbUrl: d.thumbUrl, fileUrl: d.fileUrl, kind: d.kind, ownerName: d.ownerName, community: true, online: true, tags: '' };
+        const g = { key: 'cmr:' + d.id, id: d.id, title: d.title, category: d.category, desc: d.desc, thumb: d.thumbUrl, thumbUrl: d.thumbUrl, fileUrl: d.fileUrl, url: d.url, link: d.kind === 'url', kind: d.kind, ownerName: d.ownerName, community: true, online: true, tags: '' };
         communityCache.set(g.key, g); return g;
       });
       infiniteGrid(lib, games, emptyBox(`${icon('kid_star')}`, '아직 공개된 게임이 없어요', '첫 번째로 게임을 올려 보세요!'));
@@ -572,46 +656,169 @@ function editCollection(c) {
   });
 }
 
+// ───────────── 게임 추가: 웹 주소 / 파일(.html·.zip) / 폴더 ─────────────
+const UPLOAD_MAX = 500 * 1048576;
+// 드래그한 폴더 안의 파일을 모두 읽기
+async function readDropped(items) {
+  const walk = async (entry, path) => {
+    if (entry.isFile) return [await new Promise((res, rej) => entry.file((f) => { f.relPath = path + f.name; res(f); }, rej))];
+    const reader = entry.createReader(); const out = [];
+    for (;;) {
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const e of batch) out.push(...await walk(e, path + entry.name + '/'));
+    }
+    return out;
+  };
+  const entries = [...items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+  if (entries.length === 1 && entries[0].isFile) return null; // 파일 하나 → 일반 처리
+  const all = []; for (const e of entries) all.push(...await walk(e, ''));
+  return all;
+}
+function normalizeUrl(v) {
+  v = v.trim(); if (!v) return null;
+  if (!/^[a-z]+:\/\//i.test(v)) v = 'https://' + v;
+  try { const u = new URL(v); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href : null; } catch { return null; }
+}
+async function readMeta(url) {
+  const html = await fetchText(url);
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const meta = (n) => doc.querySelector(`meta[property="${n}"],meta[name="${n}"]`)?.content?.trim() || '';
+  const img = meta('og:image') || meta('twitter:image');
+  return {
+    title: (meta('og:title') || doc.title || '').trim().slice(0, 60),
+    desc: (meta('og:description') || meta('description')).slice(0, 300),
+    image: img ? new URL(img, url).href : '',
+    engine: /createUnityInstance|UnityLoader/.test(html) ? 'Unity' : '',
+  };
+}
+
 function openUpload() {
   const cats = catalog.cats.filter((c) => c !== 'Other');
-  openSheet(`<h2>${icon('upload')} 게임 업로드</h2><p class="note" style="margin-top:0">HTML5 게임 한 개(.html) 또는 index.html 이 들어 있는 .zip 을 올리면 기기에 저장되어 오프라인으로 실행돼요.</p>
-    <label class="drop press" id="drop"><input type="file" id="u-file" accept=".html,.htm,.zip" hidden />${ICON.upload}<span id="u-fname">파일을 선택하거나 여기로 끌어다 놓으세요</span></label>
+  const tabs = [['url', `${icon('link')} 웹 주소`], ['file', `${icon('description')} HTML · ZIP`], ['folder', `${icon('folder_open')} 폴더`]];
+  openSheet(`<h2>${icon('upload')} 게임 추가</h2>
+    ${segHTML(tabs, 'url', 'u-seg')}
+    <div class="u-src" data-src="url">
+      <label class="field"><span>게임 주소</span><div class="url-row"><input id="u-url" type="url" inputmode="url" autocomplete="off" placeholder="https://example.com/my-game/" /><button class="btn ghost sm press" id="u-paste" type="button">${icon('content_paste')} 붙여넣기</button></div></label>
+      <p class="note" id="u-url-msg" style="margin-top:-4px">게임이 바로 실행되는 페이지 주소를 넣으세요. 예) itch.io 게임 페이지, 직접 올린 웹 게임, GitHub Pages</p>
+    </div>
+    <div class="u-src" data-src="file" hidden>
+      <label class="drop press" id="drop-file"><input type="file" id="u-file" accept=".html,.htm,.zip" hidden />${ICON.upload}<span>.html 파일 또는 게임이 든 .zip 을 선택하거나 끌어다 놓으세요</span><small>Unity WebGL 빌드는 폴더를 zip 으로 묶어서 올리면 돼요</small></label>
+    </div>
+    <div class="u-src" data-src="folder" hidden>
+      <label class="drop press" id="drop-folder"><input type="file" id="u-dir" webkitdirectory directory multiple hidden />${icon('folder_open')}<span>게임 폴더를 선택하거나 끌어다 놓으세요</span><small>index.html 이 들어 있는 폴더 (Unity WebGL 빌드 폴더 그대로 가능)</small></label>
+    </div>
+    <div class="u-info" id="u-info" hidden></div>
     <label class="field"><span>제목</span><input id="u-title" maxlength="60" placeholder="게임 이름" /></label>
-    <label class="field"><span>카테고리</span><select id="u-cat">${cats.map((c) => `<option value="${esc(c)}">${catEmoji(c)} ${esc(catLabel(c))}</option>`).join('')}</select></label>
+    <label class="field"><span>카테고리</span><select id="u-cat">${cats.map((c) => `<option value="${esc(c)}">${esc(catLabel(c))}</option>`).join('')}</select></label>
     <label class="field"><span>설명 (선택)</span><textarea id="u-desc" rows="2" maxlength="300"></textarea></label>
-    <label class="field"><span>썸네일 이미지 (선택, 없으면 자동 생성)</span><input type="file" id="u-thumb" accept="image/*" /></label>
+    <label class="field"><span>썸네일 이미지 (선택, 없으면 자동)</span><input type="file" id="u-thumb" accept="image/*" /></label>
     <label class="check"><input type="checkbox" id="u-pub" ${cloud.mode === 'local' ? 'disabled' : ''} /> 커뮤니티에 공개하기 ${cloud.mode === 'local' ? '(클라우드 모드 필요)' : ''}</label>
-    <button class="btn block big press" id="u-save" disabled>저장하기</button>
-    <p class="note">본인이 만들었거나 배포 권한이 있는 게임만 올려 주세요. 점수 연동: <code>parent.postMessage({type:'playnest:score', score})</code></p>`, (sheet) => {
-    let file = null;
-    const fileInput = $('#u-file', sheet), drop = $('#drop', sheet), saveBtn = $('#u-save', sheet);
-    const pick = async (f) => {
-      if (!f) return;
-      if (!/\.(html?|zip)$/i.test(f.name)) return toast('.html 또는 .zip 파일만 올릴 수 있어요.');
-      if (f.size > 300 * 1048576) return toast('300MB 이하 파일만 올릴 수 있어요.');
-      try { if (/\.zip$/i.test(f.name)) { const info = await inspectZip(f); $('#u-fname', sheet).textContent = `${f.name} · 파일 ${info.count}개 · 시작: ${info.entry}`; } else $('#u-fname', sheet).textContent = f.name; }
-      catch (e) { return toast(e.message); }
-      file = f; drop.classList.add('has'); saveBtn.disabled = false;
-      const t = $('#u-title', sheet); if (!t.value) t.value = f.name.replace(/\.(html?|zip)$/i, '').replace(/[-_]+/g, ' ');
+    <button class="btn block big press" id="u-save" disabled>추가하기</button>
+    <p class="note">본인이 만들었거나 배포 권한이 있는 게임만 올려 주세요. 파일·폴더로 올린 게임은 기기에 저장되어 <b>인터넷 없이</b> 실행되고, 웹 주소 게임은 인터넷이 필요해요.<br>점수 연동: <code>parent.postMessage({type:'playnest:score', score})</code></p>`, (sheet) => {
+    let src = 'url', pkg = null, original = null, url = null, meta = null, metaT, busy = false;
+    const saveBtn = $('#u-save', sheet), info = $('#u-info', sheet), titleIn = $('#u-title', sheet), descIn = $('#u-desc', sheet);
+    const setInfo = (html, kind = '') => { info.hidden = !html; info.className = 'u-info ' + kind; info.innerHTML = html; };
+    const ready = () => { saveBtn.disabled = busy || !(src === 'url' ? url : pkg); };
+    const fillTitle = (t) => { if (t && !titleIn.value) titleIn.value = t; };
+    const saved = {}; // 탭마다 고른 파일·안내 문구를 따로 기억
+    mountSeg($('#u-seg', sheet), (t) => {
+      saved[src] = { pkg, original, html: info.innerHTML, cls: info.className, hidden: info.hidden };
+      src = t; $$('.u-src', sheet).forEach((d) => (d.hidden = d.dataset.src !== t));
+      const r = saved[t] || {}; pkg = r.pkg || null; original = r.original || null;
+      info.innerHTML = r.html || ''; info.className = r.cls || 'u-info'; info.hidden = r.hidden ?? true; ready();
+    });
+
+    // ── 웹 주소
+    const urlIn = $('#u-url', sheet), urlMsg = $('#u-url-msg', sheet);
+    const checkUrl = () => {
+      url = normalizeUrl(urlIn.value); meta = null; clearTimeout(metaT); ready();
+      if (!urlIn.value.trim()) return setInfo('');
+      if (!url) return setInfo(`${icon('error')} 올바른 웹 주소가 아니에요`, 'bad');
+      if (url.startsWith('http://')) setInfo(`${icon('info')} http 주소는 Android 앱에서 막힐 수 있어요. 가능하면 https 주소를 쓰세요.`, 'warn');
+      else setInfo(`${icon('hourglass_top')} 사이트 정보를 읽는 중…`);
+      metaT = setTimeout(async () => {
+        const want = url;
+        try {
+          meta = await readMeta(want); if (want !== url) return;
+          fillTitle(meta.title); if (meta.desc && !descIn.value) descIn.value = meta.desc;
+          setInfo(`${meta.image ? `<img src="${esc(meta.image)}" alt="" referrerpolicy="no-referrer" />` : icon('check_circle')}<div><b>${esc(meta.title || new URL(want).hostname)}</b><small>${esc(new URL(want).hostname)}${meta.engine ? ' · ' + meta.engine : ''}</small></div>`, 'ok');
+        } catch {
+          if (want !== url) return;
+          fillTitle(new URL(want).hostname.replace(/^www\./, ''));
+          setInfo(`${icon('info')} 사이트 정보를 읽지 못했어요. 제목만 직접 입력하면 돼요. (실행에는 문제없어요)`, 'warn');
+        }
+      }, 500);
     };
-    fileInput.onchange = () => pick(fileInput.files[0]);
-    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('has'); };
-    drop.ondrop = (e) => { e.preventDefault(); pick(e.dataTransfer.files[0]); };
+    urlIn.oninput = checkUrl;
+    $('#u-paste', sheet).onclick = async () => { try { urlIn.value = await navigator.clipboard.readText(); checkUrl(); } catch { urlIn.focus(); toast('주소 입력란을 길게 눌러 붙여 넣어 주세요', 2000); } };
+    urlMsg.innerHTML += isDesktopApp ? '' : '<br>일부 사이트는 다른 앱 안에서 열리는 걸 막아 둬서, 그때는 플레이어의 <b>브라우저로 열기</b> 버튼을 쓰세요.';
+
+    // ── 파일 / 폴더
+    const usePkg = async (make, orig, label) => {
+      busy = true; ready(); pkg = null; original = orig;
+      setInfo(`${icon('hourglass_top')} ${esc(label)} 확인하는 중…`);
+      try {
+        pkg = await make();
+        if (pkg.size > UPLOAD_MAX) { pkg = null; throw new Error('500MB 이하 게임만 올릴 수 있어요.'); }
+        const html = await pkg.files.find((f) => f.p === pkg.entry).blob.text();
+        const lonely = pkg.count === 1 && /(src|href)\s*=\s*["'](?!https?:|data:|\/\/|#|mailto:|javascript:)[^"']+\.(js|css|png|jpe?g|data|wasm|json|mp3|ogg)["']/i.test(html);
+        fillTitle((html.match(/<title>([^<]{1,60})<\/title>/i)?.[1] || label.replace(/\.(html?|zip)$/i, '')).replace(/[-_]+/g, ' ').trim());
+        setInfo(`${icon(lonely ? 'error' : 'check_circle')}<div><b>${esc(pkg.engine)} 게임 · 파일 ${num(pkg.count)}개 · ${(pkg.size / 1048576).toFixed(1)}MB</b>
+          <small>${lonely ? '이 HTML은 다른 파일(이미지·스크립트·Build 폴더)을 불러와요. 게임 폴더 전체나 zip 으로 올려야 실행돼요.' : `시작 파일: ${esc(pkg.entry)}${pkg.unpacked ? ` · 압축 파일 ${pkg.unpacked}개를 미리 풀어 둬서 더 빨리 실행돼요` : ''}`}</small></div>`, lonely ? 'warn' : 'ok');
+      } catch (e) { pkg = null; setInfo(`${icon('error')} ${esc(e.message)}`, 'bad'); }
+      busy = false; ready();
+    };
+    const pickFile = (f) => {
+      if (!f) return;
+      if (!/\.(html?|zip)$/i.test(f.name)) return setInfo(`${icon('error')} .html 또는 .zip 파일만 올릴 수 있어요. 폴더는 '폴더' 탭을 쓰세요.`, 'bad');
+      if (f.size > UPLOAD_MAX) return setInfo(`${icon('error')} 500MB 이하 파일만 올릴 수 있어요.`, 'bad');
+      usePkg(() => (/\.zip$/i.test(f.name) ? packFromZip(f) : packFromHtml(f)), { file: f, kind: /\.zip$/i.test(f.name) ? 'zip' : 'html' }, f.name);
+    };
+    const pickFolder = (files) => { if (files?.length) usePkg(() => packFromFiles(files), null, (files[0].webkitRelativePath || files[0].relPath || '').split('/')[0] || '폴더'); };
+    $('#u-file', sheet).onchange = (e) => pickFile(e.target.files[0]);
+    $('#u-dir', sheet).onchange = (e) => pickFolder([...e.target.files]);
+    for (const id of ['#drop-file', '#drop-folder']) {
+      const d = $(id, sheet);
+      d.ondragover = (e) => { e.preventDefault(); d.classList.add('has'); };
+      d.ondragleave = () => d.classList.remove('has');
+      d.ondrop = async (e) => {
+        e.preventDefault(); d.classList.remove('has');
+        const dirFiles = await readDropped(e.dataTransfer.items).catch(() => null);
+        if (dirFiles) pickFolder(dirFiles); else pickFile(e.dataTransfer.files[0]);
+      };
+    }
+
+    // ── 저장
     saveBtn.onclick = async () => {
-      const title = $('#u-title', sheet).value.trim() || '이름 없는 게임';
-      const meta = { title, category: $('#u-cat', sheet).value, desc: $('#u-desc', sheet).value.trim(), kind: /\.zip$/i.test(file.name) ? 'zip' : 'html' };
-      const thumb = $('#u-thumb', sheet).files[0] || (await makeThumb(title));
+      const title = titleIn.value.trim() || '이름 없는 게임';
+      const base = { title, category: $('#u-cat', sheet).value, desc: descIn.value.trim(), addedAt: Date.now() };
+      const ownThumb = $('#u-thumb', sheet).files[0];
       saveBtn.disabled = true; saveBtn.textContent = '저장 중…';
       try {
-        const key = 'up:' + crypto.randomUUID();
-        const rec = { key, ...meta, data: file, thumb, size: file.size, addedAt: Date.now(), source: 'upload' };
+        let rec;
+        if (src === 'url') {
+          const thumbUrl = !ownThumb && meta?.image ? meta.image : null;
+          rec = { key: 'url:' + crypto.randomUUID(), ...base, kind: 'url', url, thumbUrl, thumb: thumbUrl ? null : ownThumb || (await makeThumb(title)), size: 0, source: 'link', engine: meta?.engine || '' };
+        } else {
+          rec = { key: 'up:' + crypto.randomUUID(), ...base, kind: 'pkg', entry: pkg.entry, data: pkg.files, engine: pkg.engine, thumb: ownThumb || (await makeThumb(title)), size: pkg.size, source: 'upload' };
+        }
         await saveGame(rec);
         const { data, ...m } = rec; state.offline.unshift(m);
-        if ($('#u-pub', sheet).checked) { saveBtn.textContent = '커뮤니티에 올리는 중…'; await cloud.publishGame(meta, file, thumb); toast('커뮤니티에 공개했어요!', 2000, { icon: 'public' }); }
-        else toast('저장했어요! 오프라인에서도 플레이할 수 있어요', 2200, { icon: 'inventory_2' });
+        if ($('#u-pub', sheet).checked) {
+          saveBtn.textContent = '커뮤니티에 올리는 중…';
+          if (src === 'url') await cloud.publishGame({ ...base, kind: 'url', url }, null, rec.thumb);
+          else {
+            const file = original?.file || (await packToZip(pkg));
+            await cloud.publishGame({ ...base, kind: original?.kind || 'zip' }, file, rec.thumb);
+          }
+          toast('커뮤니티에 공개했어요!', 2000, { icon: 'public' });
+        } else toast(src === 'url' ? '게임을 추가했어요' : '저장했어요! 인터넷 없이도 플레이할 수 있어요', 2200, { icon: src === 'url' ? 'link' : 'inventory_2' });
         const before = totals().level;
-        closeTop(); afterProgress(before); location.hash = '#/library?tab=offline'; refreshCurrent();
-      } catch (e) { toast('실패: ' + e.message); saveBtn.disabled = false; saveBtn.textContent = '저장하기'; }
+        // 시트가 닫힌(뒤로가기 처리) 다음에 게임 화면으로 이동
+        addEventListener('popstate', () => setTimeout(() => { location.hash = `#/game?k=${encodeURIComponent(rec.key)}`; }, 0), { once: true });
+        closeTop(); afterProgress(before);
+      } catch (e) { toast('실패: ' + e.message, 3200, { icon: 'error' }); saveBtn.disabled = false; saveBtn.textContent = '추가하기'; }
     };
   });
 }
@@ -687,6 +894,10 @@ function renderMe() {
       <div class="list-btn"><span class="lbl">애니메이션</span>${opt('motion', s.motion, [['full', '부드럽게'], ['reduced', '최소화']])}</div>
       <div class="list-btn"><span class="lbl">${icon('volume_up')} 효과음</span>${sw('sound', s.sound)}</div>
       <div class="list-btn"><span class="lbl">${icon('mobile_vibrate')} 진동</span>${sw('haptic', s.haptic)}</div></div>
+    <div class="card-box"><h3>${icon('sports_esports')} 게임 실행</h3>
+      <div class="list-btn stack"><span class="lbl">${icon('speed')} 그래픽 품질 <small>· 낮출수록 Unity·3D 게임이 부드러워져요</small></span>${opt('quality', s.quality, [['auto', '자동'], ['high', '고화질'], ['balanced', '균형'], ['low', '성능']])}</div>
+      <div class="list-btn"><span class="lbl">${icon('fullscreen')} 시작할 때 전체 화면</span>${sw('autoFull', autoFull())}</div>
+      <div class="list-btn"><span class="lbl">${icon('view_in_ar')} 3D 그래픽 (WebGL)</span><small>${(() => { const g = webglInfo(); return g.ok ? (g.software ? '소프트웨어 모드 (느릴 수 있음)' : `사용 가능${g.v2 ? ' · WebGL 2' : ''}`) : '사용 불가 · 드라이버 업데이트 필요'; })()}</small></div></div>
     <div class="card-box"><h3>${icon('settings')} 설정</h3>
       <button class="list-btn press" id="s-onb"><span class="lbl">${icon('flag')} 좋아하는 장르 다시 고르기</span><small>${state.prefs.cats.length}개 선택</small></button>
       <button class="list-btn press" id="s-refresh"><span class="lbl">${icon('refresh')} 게임 목록 새로고침</span><small>${num(catalog.games.length)}개</small></button>
@@ -694,7 +905,7 @@ function renderMe() {
       <div class="list-btn"><span class="lbl">${icon('cloud')} 데이터 모드</span><small>${cloud.mode === 'cloud' ? '클라우드 (Firebase)' : '로컬 (이 기기에만 저장)'}</small></div>
       <div class="list-btn"><span class="lbl">${icon('database')} 저장 공간</span><small id="s-storage">계산 중…</small></div>
       <button class="list-btn press" id="s-reset"><span class="lbl" style="color:#f87171">${icon('delete')} 플레이 기록 초기화</span><small></small></button></div>
-    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">PlayNest v2.1.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임에는 제공사 광고가 나올 수 있어요.</p></div>`;
+    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">PlayNest v2.2.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임에는 제공사 광고가 나올 수 있어요.</p></div>`;
   view.innerHTML = `<div class="wrap" style="max-width:1200px">${profile}${stats}<div class="two-col"><div>${chart}${achievementsBox()}</div><div>${auth}${settings}</div></div></div>`;
 
   $('#me-avatar').onclick = openProfileEdit;
@@ -884,7 +1095,8 @@ $('#btn-dice').onclick = openRoulette;
 document.addEventListener('keydown', (e) => {
   if (e.target.closest?.('input, textarea, select') || e.ctrlKey || e.metaKey || e.altKey) { if (e.key === 'Escape') e.target.blur?.(); return; }
   if (e.key === '/') { e.preventDefault(); if (current !== 'search') location.hash = '#/search'; else $('#q')?.focus(); }
-  if (e.key === 'Escape') closeTop();
+  // 전체 화면 중 Esc 는 전체 화면만 끝냄 (게임은 계속)
+  if (e.key === 'Escape') { if ($('.player.full') || document.fullscreenElement || Date.now() - fsExitAt < 500) return; closeTop(); }
   if ((e.key === 'r' || e.key === 'R') && !overlayCount()) openRoulette();
 });
 // 데스크톱: 휠로 가로 줄 스크롤
