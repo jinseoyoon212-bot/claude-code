@@ -137,54 +137,6 @@ export async function signOut() {
   if (isNative()) import('@capgo/capacitor-social-login').then(({ SocialLogin }) => SocialLogin.logout({ provider: 'google' })).catch(() => {});
 }
 
-// ───────────── 리더보드 ─────────────
-// 전체 랭킹: XP (플레이 1분 = 10XP, 게임 1회 = 5XP)
-export async function pushXP(xp, info = {}) {
-  const me = { ...(user || { uid: 'guest', name: '게스트 (이 기기)' }), ...info };
-  if (mode === 'local' || !user) {
-    const board = await kvGet('localBoard', {});
-    board[me.uid] = { name: me.name, photo: me.photo || null, emoji: me.emoji || null, bg: me.bg || null, xp };
-    return kvSet('localBoard', board);
-  }
-  const { db, f } = await firebase();
-  await f.setDoc(f.doc(db, 'users', me.uid), { name: me.name, photo: me.photo || null, emoji: me.emoji || null, bg: me.bg || null, xp, updatedAt: f.serverTimestamp() }, { merge: true });
-}
-
-export async function topXP() {
-  if (mode === 'local') {
-    const board = await kvGet('localBoard', {});
-    return Object.entries(board).map(([uid, v]) => ({ uid, ...v, score: v.xp })).sort((x, y) => y.score - x.score).slice(0, 50);
-  }
-  const { db, f } = await firebase();
-  const snap = await f.getDocs(f.query(f.collection(db, 'users'), f.orderBy('xp', 'desc'), f.limit(50)));
-  return snap.docs.map((d) => ({ uid: d.id, ...d.data(), score: d.data().xp }));
-}
-
-// 게임별 랭킹: 게임이 window.parent.postMessage({ type: 'playnest:score', score }) 로 점수를 보내면 기록
-export async function pushScore(gameKey, score, info = {}) {
-  const me = { ...(user || { uid: 'guest', name: '게스트 (이 기기)' }), ...info };
-  if (mode === 'local' || !user) {
-    const k = 'scores:' + gameKey;
-    const list = await kvGet(k, []);
-    const prev = list.find((e) => e.uid === me.uid);
-    if (prev && prev.score >= score) return;
-    await kvSet(k, [...list.filter((e) => e.uid !== me.uid), { uid: me.uid, name: me.name, score }]);
-    return;
-  }
-  const { db, f } = await firebase();
-  const ref = f.doc(db, 'scores', gameKey, 'entries', me.uid);
-  const cur = await f.getDoc(ref);
-  if (cur.exists() && cur.data().score >= score) return;
-  await f.setDoc(ref, { name: me.name, photo: me.photo || null, emoji: me.emoji || null, bg: me.bg || null, score, at: f.serverTimestamp() });
-}
-
-export async function topScores(gameKey) {
-  if (mode === 'local') return (await kvGet('scores:' + gameKey, [])).sort((x, y) => y.score - x.score).slice(0, 50);
-  const { db, f } = await firebase();
-  const snap = await f.getDocs(f.query(f.collection(db, 'scores', gameKey, 'entries'), f.orderBy('score', 'desc'), f.limit(50)));
-  return snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
-}
-
 // ───────────── 커뮤니티 업로드 (클라우드 모드 전용) ─────────────
 export async function publishGame(meta, file, thumb) {
   if (mode === 'local') throw new Error('커뮤니티 공개는 Firebase 설정이 필요해요.');

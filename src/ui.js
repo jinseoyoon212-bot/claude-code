@@ -68,14 +68,6 @@ export function toast(msg, ms = 2400, { icon: ic = '' } = {}) {
   $('#toast-root').append(el);
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, ms);
 }
-export function achievementToast(a) {
-  const el = document.createElement('div');
-  el.className = 'ach-toast';
-  el.innerHTML = `<div class="ach-emoji">${a.emoji}</div><div><small>ACHIEVEMENT UNLOCKED</small><b>${esc(a.name)}</b><span>${esc(a.desc)}${a.xp ? ` · +${a.xp} XP` : ''}</span></div>`;
-  $('#toast-root').append(el);
-  sfx.success(); haptic([10, 40, 10]); confetti({ count: 60 });
-  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 350); }, 3600);
-}
 
 // ───────────── 오버레이 (뒤로가기로 닫기) ─────────────
 const overlays = [];

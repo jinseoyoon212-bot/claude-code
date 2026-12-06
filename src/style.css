@@ -716,3 +716,24 @@ h1, h2, h3, .section-head h2, .sheet h2, .hero-info h2 { font-weight: 700; lette
   main { padding-bottom: calc(84px + var(--safe-b)); }
 }
 .game-art .big-play { background: var(--accent); color: #fff; }
+
+/* ── 사이드바 접기/펼치기 (데스크톱) ── */
+.side-toggle { display: none; }
+.thumb-av { border-radius: var(--r) !important; background-color: var(--panel-2) !important; }
+a.hbar { display: block; color: inherit; }
+@media (min-width: 1100px) {
+  .sidebar, .topbar, main { transition: width .25s var(--ease), margin-left .25s var(--ease); }
+  .sidebar { overflow-x: hidden; }
+  .sidebar .brand { display: flex; align-items: center; gap: 12px; color: var(--text); }
+  .sidebar .brand .logo-mark { width: 40px; flex: none; }
+  .wordmark { font-family: 'Segoe UI Variable Display', 'Segoe UI', 'Pretendard Variable', Pretendard, sans-serif; font-weight: 700; font-size: 20px; letter-spacing: .01em; white-space: nowrap; }
+  .sidebar a.nav span { white-space: nowrap; }
+  .side-toggle { display: flex; align-items: center; gap: 14px; margin-top: auto; padding: 12px 24px; color: var(--muted); font-weight: 600; font-size: 14px; flex: none; }
+  .side-toggle:hover { background: var(--panel); color: var(--text); }
+  .side-toggle svg { width: 22px; height: 22px; }
+  :root.side-mini { --side: 72px; }
+  .side-mini .sidebar .brand { justify-content: center; padding: 0 0 22px; }
+  .side-mini .sidebar a.nav, .side-mini .side-toggle { justify-content: center; padding: 14px 0; }
+  .side-mini .sidebar a.nav span, .side-mini .side-toggle span { display: none; }
+}
+@media (min-width: 1100px) { .side-mini .sidebar a.nav svg, .side-mini .side-toggle svg { width: 24px; height: 24px; } }

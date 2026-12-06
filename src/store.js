@@ -36,7 +36,7 @@ export const listGames = () => tx('games', 'readonly', (s) => s.getAll());
 export const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const freshDaily = () => ({ date: today(), plays: 0, seconds: 0, newGames: 0, cats: [], favs: 0, rates: 0, claimed: {}, checkin: false });
 
-export const DEFAULT_SETTINGS = { theme: 'dark', accent: 'astra', sound: true, haptic: true, motion: 'full', cardSize: 'm', quality: 'auto', autoFull: null, adblock: true };
+export const DEFAULT_SETTINGS = { theme: 'dark', accent: 'astra', sound: true, haptic: true, motion: 'full', cardSize: 'm', quality: 'auto', autoFull: null, adblock: true, sideMini: false };
 
 // 저장되는 상태 (키 이름 = kv 키)
 const PERSIST = {
@@ -69,16 +69,10 @@ export async function loadState() {
   state.offline = (await listGames()).map(({ data, ...meta }) => meta);
 }
 
-export function levelOf(xp) {
-  const level = Math.floor(Math.sqrt(xp / 50)) + 1;
-  const cur = 50 * (level - 1) ** 2, next = 50 * level ** 2;
-  return { level, progress: (xp - cur) / (next - cur), toNext: next - xp };
-}
 export function totals() {
   let seconds = 0, plays = 0;
   for (const s of Object.values(state.stats)) { seconds += s.seconds || 0; plays += s.plays || 0; }
-  const xp = Math.floor(seconds / 60) * 10 + plays * 5 + (state.bonusXP || 0);
-  return { seconds, plays, xp, ...levelOf(xp), games: Object.keys(state.stats).length };
+  return { seconds, plays, games: Object.keys(state.stats).length };
 }
 
 function touchStreak() {
@@ -103,11 +97,6 @@ export async function recordPlay(key, seconds, category) {
   touchStreak();
   await Promise.all(['stats', 'recent', 'daily', 'history'].map(save));
 }
-export async function recordScore(key, score) {
-  const s = (state.stats[key] ||= { plays: 0, seconds: 0, best: null, first: Date.now() });
-  if (s.best == null || score > s.best) { s.best = score; await save('stats'); return true; }
-  return false;
-}
 export async function toggleFavorite(key) {
   const on = !state.favorites.includes(key);
   state.favorites = on ? [key, ...state.favorites] : state.favorites.filter((k) => k !== key);
@@ -122,12 +111,3 @@ export async function rate(key, v) {
   await save('ratings');
   return state.ratings[key] || 0;
 }
-export async function checkIn() {
-  if (state.daily.checkin) return 0;
-  touchStreak();
-  const reward = 10 + 5 * Math.min(state.streak.count, 7);
-  state.daily.checkin = true; state.bonusXP += reward;
-  await Promise.all(['daily', 'bonusXP'].map(save));
-  return reward;
-}
-export async function addBonus(xp) { state.bonusXP += xp; await save('bonusXP'); }
