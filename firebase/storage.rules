@@ -1,0 +1,11 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /community/{id}/{file} {
+      allow read: if true;
+      // 게임 파일 최대 300MB, 썸네일은 이미지만
+      allow write: if request.auth != null && request.resource.size < 300 * 1024 * 1024
+        && (file.matches('game\\.(html|zip)') || (file == 'thumb.jpg' && request.resource.contentType.matches('image/.*')));
+    }
+  }
+}

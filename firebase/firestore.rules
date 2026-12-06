@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // 전체 XP 랭킹: 누구나 읽기, 본인 문서만 쓰기
+    match /users/{uid} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.xp is int && request.resource.data.xp >= 0 && request.resource.data.xp < 100000000;
+    }
+    // 게임별 점수: 본인 기록만 쓰기
+    match /scores/{game}/entries/{uid} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.uid == uid && request.resource.data.score is number;
+    }
+    // 커뮤니티 게임: 로그인한 사람만 올리기, 올린 사람만 수정/삭제
+    match /community/{id} {
+      allow read: if true;
+      allow create: if request.auth != null && request.resource.data.owner == request.auth.uid;
+      allow update, delete: if request.auth != null && resource.data.owner == request.auth.uid;
+    }
+  }
+}

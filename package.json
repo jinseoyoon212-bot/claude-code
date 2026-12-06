@@ -1,0 +1,56 @@
+{
+  "name": "playnest",
+  "productName": "PlayNest",
+  "version": "1.0.0",
+  "description": "HTML5 게임 런처 (Windows / Android)",
+  "main": "electron/main.cjs",
+  "author": "PlayNest",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "catalog": "node scripts/fetch-catalog.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "electron": "vite build && electron .",
+    "dist:win": "vite build && electron-builder --win nsis portable --x64",
+    "dist:android": "vite build && npx cap sync android && cd android && ./gradlew assembleRelease"
+  },
+  "build": {
+    "appId": "com.playnest.launcher",
+    "productName": "PlayNest",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "portable": {
+      "artifactName": "PlayNest-${version}-portable.exe"
+    }
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.1.0",
+    "@capacitor/core": "^9.1.0",
+    "@capgo/capacitor-social-login": "^9.0.1",
+    "fflate": "^0.8.3",
+    "firebase": "^13.4.0",
+    "@capacitor/cli": "^8.6.3",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "vite": "^8.4.1"
+  }
+}

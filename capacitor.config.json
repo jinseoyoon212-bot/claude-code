@@ -1,0 +1,13 @@
+{
+  "appId": "com.playnest.launcher",
+  "appName": "PlayNest",
+  "webDir": "dist",
+  "backgroundColor": "#14121c",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
