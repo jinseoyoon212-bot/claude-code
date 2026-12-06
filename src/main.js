@@ -3,7 +3,7 @@ import { state, save, today, loadState, totals, recordPlay, recordScore, toggleF
 import { catalog, loadCatalog, refreshCatalog, dailyPicks, search, catLabel } from './catalog.js';
 import * as cloud from './cloud.js';
 import { packFromZip, packFromFiles, packFromHtml, packFromRecord, packToZip, mountPackage, makeThumb, SHIM_DOC } from './runner.js';
-import { isAndroid, isDesktopApp, setImmersive, setOrientation, keepAwake, openExternal, fetchText, webglInfo } from './native.js';
+import { isAndroid, isDesktopApp, adBlockSupported, setAdBlock, setImmersive, setOrientation, keepAwake, openExternal, fetchText, webglInfo } from './native.js';
 import * as F from './features.js';
 import { $, $$, esc, num, fmtTime, icon, ICON, ACCENTS, applyTheme, sfx, haptic, toast, achievementToast, openSheet, pushOverlay, closeTop, dropOverlays, overlayCount, confetti, installInteractions } from './ui.js';
 
@@ -334,7 +334,7 @@ async function play(key) {
   frame.onload = done;
   if (g.online) {
     frame.src = g.url;
-    if (!g.link && !adHintShown) { adHintShown = true; setTimeout(() => toast('게임 시작 전에 광고가 나올 수 있어요. 광고가 끝나면 게임이 이어져요', 3600, { icon: 'info' }), 1500); }
+    if (!g.link && !adHintShown && !(adBlockSupported && state.settings.adblock)) { adHintShown = true; setTimeout(() => toast('게임 시작 전에 광고가 나올 수 있어요. 광고가 끝나면 게임이 이어져요', 3600, { icon: 'info' }), 1500); }
   } else {
     // 업로드 게임: 런처와 분리된 sandbox 에서 실행 (allow-same-origin 없음)
     frame.sandbox = 'allow-scripts allow-pointer-lock allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-orientation-lock allow-downloads';
@@ -896,6 +896,7 @@ function renderMe() {
       <div class="list-btn"><span class="lbl">${icon('mobile_vibrate')} 진동</span>${sw('haptic', s.haptic)}</div></div>
     <div class="card-box"><h3>${icon('sports_esports')} 게임 실행</h3>
       <div class="list-btn stack"><span class="lbl">${icon('speed')} 그래픽 품질 <small>· 낮출수록 Unity·3D 게임이 부드러워져요</small></span>${opt('quality', s.quality, [['auto', '자동'], ['high', '고화질'], ['balanced', '균형'], ['low', '성능']])}</div>
+      <div class="list-btn"><span class="lbl">${icon('block')} 광고 차단${adBlockSupported ? '' : ' <small>· Windows·Android 앱에서만 돼요</small>'}</span>${sw('adblock', adBlockSupported && s.adblock)}</div>
       <div class="list-btn"><span class="lbl">${icon('fullscreen')} 시작할 때 전체 화면</span>${sw('autoFull', autoFull())}</div>
       <div class="list-btn"><span class="lbl">${icon('view_in_ar')} 3D 그래픽 (WebGL)</span><small>${(() => { const g = webglInfo(); return g.ok ? (g.software ? '소프트웨어 모드 (느릴 수 있음)' : `사용 가능${g.v2 ? ' · WebGL 2' : ''}`) : '사용 불가 · 드라이버 업데이트 필요'; })()}</small></div></div>
     <div class="card-box"><h3>${icon('settings')} 설정</h3>
@@ -905,7 +906,7 @@ function renderMe() {
       <div class="list-btn"><span class="lbl">${icon('cloud')} 데이터 모드</span><small>${cloud.mode === 'cloud' ? '클라우드 (Firebase)' : '로컬 (이 기기에만 저장)'}</small></div>
       <div class="list-btn"><span class="lbl">${icon('database')} 저장 공간</span><small id="s-storage">계산 중…</small></div>
       <button class="list-btn press" id="s-reset"><span class="lbl" style="color:#f87171">${icon('delete')} 플레이 기록 초기화</span><small></small></button></div>
-    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">PlayNest v2.2.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임에는 제공사 광고가 나올 수 있어요.</p></div>`;
+    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">PlayNest v2.3.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임 광고는 '광고 차단' 설정으로 끌 수 있어요(앱 전용).</p></div>`;
   view.innerHTML = `<div class="wrap" style="max-width:1200px">${profile}${stats}<div class="two-col"><div>${chart}${achievementsBox()}</div><div>${auth}${settings}</div></div></div>`;
 
   $('#me-avatar').onclick = openProfileEdit;
@@ -931,7 +932,10 @@ function renderMe() {
     $('#google').onclick = async () => { try { await cloud.signInGoogle(); toast('구글 계정으로 로그인했어요', 2000, { icon: 'celebration' }); } catch (err) { toast(err.message, 3600, { icon: 'error' }); } };
   }
   // 꾸미기
-  const setSetting = async (k, v) => { state.settings = { ...state.settings, [k]: v }; await save('settings'); applyTheme(); };
+  const setSetting = async (k, v) => {
+    state.settings = { ...state.settings, [k]: v }; await save('settings'); applyTheme();
+    if (k === 'adblock') { setAdBlock(v); toast(v ? '광고 차단을 켰어요. 다음에 여는 게임부터 적용돼요' : '광고 차단을 껐어요', 2200, { icon: 'block' }); }
+  };
   $$('[data-opt]').forEach((row) => row.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-v]'); if (!b) return;
     row.querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === b));
@@ -1115,6 +1119,7 @@ addEventListener('online', () => toast('다시 온라인이에요!', 1800, { ico
   installInteractions();
   await loadState();
   applyTheme();
+  setAdBlock(state.settings.adblock);
   await loadCatalog();
   buildChrome();
   cloud.onUser(() => { updateChrome(); if (current === 'me' || current === 'rank') refreshCurrent(); });

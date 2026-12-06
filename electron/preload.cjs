@@ -3,4 +3,5 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('playnestDesktop', {
   fetchText: (url) => ipcRenderer.invoke('pn:fetch-text', String(url)),
   openExternal: (url) => ipcRenderer.invoke('pn:open-external', String(url)),
+  setAdBlock: (on) => ipcRenderer.invoke('pn:set-adblock', Boolean(on)),
 });

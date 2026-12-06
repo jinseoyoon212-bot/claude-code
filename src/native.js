@@ -24,6 +24,12 @@ export async function keepAwake(on) {
     else { await wakeLock?.release(); wakeLock = null; }
   } catch {}
 }
+// 광고 차단 (Windows 앱·Android 앱에서만 가능: 게임 안 광고 서버 요청을 막음)
+export const adBlockSupported = Boolean(desktop || GameView);
+export const setAdBlock = (on) => {
+  if (desktop?.setAdBlock) return safe(desktop.setAdBlock(on));
+  if (GameView) return safe(GameView.setAdBlock({ on }));
+};
 // 외부 브라우저로 열기
 export function openExternal(url) {
   if (desktop) return desktop.openExternal(url);

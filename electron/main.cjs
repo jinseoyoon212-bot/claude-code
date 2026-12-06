@@ -6,6 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { isAdHost } = require('./adblock.cjs');
 const PORTS = [41730, 41731, 41732];
 const ROOT = path.join(__dirname, '..', 'dist');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
@@ -54,6 +55,16 @@ ipcMain.handle('pn:fetch-text', async (_e, url) => {
     return text.slice(0, 5 * 1024 * 1024);
   } finally { clearTimeout(t); }
 });
+// 광고 차단 (설정에서 켜고 끔, 기본 켜짐)
+let adBlock = true;
+ipcMain.handle('pn:set-adblock', (_e, on) => { adBlock = Boolean(on); });
+function blockAds() {
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (d, cb) => {
+    if (!adBlock) return cb({});
+    let host = ''; try { host = new URL(d.url).hostname; } catch {}
+    cb({ cancel: isAdHost(host) });
+  });
+}
 ipcMain.handle('pn:open-external', (_e, url) => { if (isWeb(url)) shell.openExternal(url); });
 
 // 사용자가 추가한 게임 사이트가 "다른 사이트 안에 넣기 금지"(X-Frame-Options / CSP frame-ancestors)로
@@ -73,7 +84,7 @@ function allowFraming() {
 }
 
 async function createWindow() {
-  allowFraming();
+  allowFraming(); blockAds();
   const port = await serve();
   const win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 380, minHeight: 600,

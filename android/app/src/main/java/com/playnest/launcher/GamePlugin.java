@@ -53,6 +53,12 @@ public class GamePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setAdBlock(PluginCall call) {
+        AdBlock.enabled = Boolean.TRUE.equals(call.getBoolean("on", true));
+        call.resolve();
+    }
+
+    @PluginMethod
     public void openExternal(PluginCall call) {
         String url = call.getString("url", "");
         if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) { call.reject("http(s) only"); return; }

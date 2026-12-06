@@ -13,6 +13,8 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
 
         WebView wv = getBridge().getWebView();
+        // 광고 차단
+        getBridge().setWebViewClient(new AdBlock(getBridge()));
         // 게임 안 전체 화면 지원
         wv.setWebChromeClient(new GameChromeClient(getBridge(), this));
 
