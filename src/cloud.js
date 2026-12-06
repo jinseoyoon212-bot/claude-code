@@ -139,15 +139,15 @@ export async function signOut() {
 
 // ───────────── 리더보드 ─────────────
 // 전체 랭킹: XP (플레이 1분 = 10XP, 게임 1회 = 5XP)
-export async function pushXP(xp) {
-  const me = user || { uid: 'guest', name: '게스트 (이 기기)' };
+export async function pushXP(xp, info = {}) {
+  const me = { ...(user || { uid: 'guest', name: '게스트 (이 기기)' }), ...info };
   if (mode === 'local' || !user) {
     const board = await kvGet('localBoard', {});
-    board[me.uid] = { name: me.name, photo: me.photo || null, xp };
+    board[me.uid] = { name: me.name, photo: me.photo || null, emoji: me.emoji || null, bg: me.bg || null, xp };
     return kvSet('localBoard', board);
   }
   const { db, f } = await firebase();
-  await f.setDoc(f.doc(db, 'users', me.uid), { name: me.name, photo: me.photo || null, xp, updatedAt: f.serverTimestamp() }, { merge: true });
+  await f.setDoc(f.doc(db, 'users', me.uid), { name: me.name, photo: me.photo || null, emoji: me.emoji || null, bg: me.bg || null, xp, updatedAt: f.serverTimestamp() }, { merge: true });
 }
 
 export async function topXP() {
@@ -161,8 +161,8 @@ export async function topXP() {
 }
 
 // 게임별 랭킹: 게임이 window.parent.postMessage({ type: 'playnest:score', score }) 로 점수를 보내면 기록
-export async function pushScore(gameKey, score) {
-  const me = user || { uid: 'guest', name: '게스트 (이 기기)' };
+export async function pushScore(gameKey, score, info = {}) {
+  const me = { ...(user || { uid: 'guest', name: '게스트 (이 기기)' }), ...info };
   if (mode === 'local' || !user) {
     const k = 'scores:' + gameKey;
     const list = await kvGet(k, []);
@@ -175,7 +175,7 @@ export async function pushScore(gameKey, score) {
   const ref = f.doc(db, 'scores', gameKey, 'entries', me.uid);
   const cur = await f.getDoc(ref);
   if (cur.exists() && cur.data().score >= score) return;
-  await f.setDoc(ref, { name: me.name, photo: me.photo || null, score, at: f.serverTimestamp() });
+  await f.setDoc(ref, { name: me.name, photo: me.photo || null, emoji: me.emoji || null, bg: me.bg || null, score, at: f.serverTimestamp() });
 }
 
 export async function topScores(gameKey) {
