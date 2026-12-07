@@ -10,3 +10,4 @@ android/local.properties
 android/keystore.properties
 .env
 .firebaserc
+web/

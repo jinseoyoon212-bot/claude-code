@@ -61,6 +61,19 @@ npm run dist:android   # Android: android/app/build/outputs/apk/release/app-rele
   keytool -genkeypair -keystore android/release.jks -alias playnest -keyalg RSA -keysize 2048 -validity 10000
   ```
 
+## 웹 버전
+
+```bash
+npm run build:web   # vite build → web/ 폴더 (이 폴더를 그대로 웹 호스팅에 올리면 됨)
+```
+
+- `web/`은 앱과 같은 파일이에요. **25MB(25,000,000바이트)를 넘는 파일만** 20MB 조각(`이름.part001`, `.part002` …)으로 나눠요. 파일 하나 크기 제한이 있는 호스팅(예: Cloudflare Pages 25MB)용이에요.
+- 나눈 파일이 있으면 `split-sw.js`(서비스 워커)가 같이 들어가요. 브라우저가 원래 이름(예: `catalog.json`)을 요청하면 조각을 받아 이어 붙여서 돌려줘요. 그래서 앱 코드는 바꿀 필요가 없어요. `index.html`은 서비스 워커가 준비된 다음에 앱을 시작하도록 자동으로 고쳐져요.
+- 나눈 파일이 없으면 `web/`은 `dist/`와 똑같고 서비스 워커도 넣지 않아요.
+- 기준 크기 바꾸기(테스트용): `SPLIT_LIMIT_MB=5 npm run build:web`
+- 서비스 워커는 **https** 또는 `localhost`에서만 동작해요. 그냥 파일(`file://`)로 열면 안 돼요.
+- 웹에서는 앱 전용 기능(광고 SDK 제거, 화면 방향 고정, 상태바 숨김)이 빠지고, 전체 화면과 게임 실행은 똑같이 돼요.
+
 ## 로그인 설정 (Firebase)
 
 설정이 없으면 **로컬 모드**로 동작합니다. 이메일 계정, 랭킹, 업로드가 이 기기에만 저장되고, 구글 로그인과 커뮤니티는 꺼집니다. 온라인 모드를 쓰려면:
