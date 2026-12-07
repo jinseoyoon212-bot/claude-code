@@ -506,13 +506,17 @@ function renderSearch(params) {
     const q = input.value.trim(); if (q.length < 2) return;
     state.searches = [q, ...state.searches.filter((s) => s !== q)].slice(0, 10); save('searches');
   };
-  let t; input.oninput = () => { clearTimeout(t); t = setTimeout(run, 140); };
+  // 한글 입력: 글자를 조합하는 중(띄어쓰기 전)에도 바로 검색. 일부 키보드는 조합 중 input 이벤트를 보내지 않아서
+  // compositionupdate·keyup 도 함께 듣고, 값이 실제로 바뀌었을 때만 검색
+  let t, last = input.value;
+  const onType = () => { if (input.value === last) return; last = input.value; clearTimeout(t); t = setTimeout(run, 90); };
+  for (const ev of ['input', 'compositionupdate', 'compositionend', 'keyup']) input.addEventListener(ev, () => requestAnimationFrame(onType));
   input.onkeydown = (e) => { if (e.key === 'Enter') { remember(); input.blur(); } };
   results.addEventListener('click', remember);
   sortSel.onchange = () => { sort = sortSel.value; run(); };
   $('#extra').onclick = (e) => {
     if (e.target.id === 'clear-s') { state.searches = []; save('searches'); extra(); return; }
-    const b = e.target.closest('[data-q]'); if (b) { input.value = b.dataset.q; remember(); run(); }
+    const b = e.target.closest('[data-q]'); if (b) { input.value = last = b.dataset.q; remember(); run(); }
   };
   $('#cats').onclick = (e) => {
     const b = e.target.closest('[data-cat]'); if (!b) return;
@@ -828,7 +832,7 @@ function renderMe() {
       <div class="list-btn"><span class="lbl">${icon('cloud')} 데이터 모드</span><small>${cloud.mode === 'cloud' ? '클라우드 (Firebase)' : '로컬 (이 기기에만 저장)'}</small></div>
       <div class="list-btn"><span class="lbl">${icon('database')} 저장 공간</span><small id="s-storage">계산 중…</small></div>
       <button class="list-btn press" id="s-reset"><span class="lbl" style="color:#f87171">${icon('delete')} 플레이 기록 초기화</span><small></small></button></div>
-    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">Astra Games v3.4.1 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임 광고는 '광고 차단' 설정으로 끌 수 있어요(앱 전용).</p></div>`;
+    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">Astra Games v3.4.2 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임 광고는 '광고 차단' 설정으로 끌 수 있어요(앱 전용).</p></div>`;
   view.innerHTML = `<div class="wrap" style="max-width:1200px">${profile}${stats}<div class="two-col"><div>${chart}</div><div>${auth}${settings}</div></div></div>`;
 
   $('#me-avatar').onclick = openProfileEdit;

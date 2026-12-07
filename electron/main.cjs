@@ -22,7 +22,7 @@ app.commandLine.appendSwitch('js-flags', '--max-old-space-size=4096'); // 큰 Un
 app.commandLine.appendSwitch('disk-cache-size', String(2 * 1024 * 1024 * 1024)); // 게임 파일 캐시 2GB → 두 번째 실행부터 거의 바로 뜸
 // 창이 가려지거나 포커스를 잃어도 게임 프레임·타이머를 느리게 만들지 않음
 for (const sw of ['disable-renderer-backgrounding', 'disable-background-timer-throttling', 'disable-backgrounding-occluded-windows']) app.commandLine.appendSwitch(sw);
-app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization,EnableDrDc');
+app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization');
 
 // 구글 로그인 창이 "안전하지 않은 브라우저"로 막히지 않게 일반 Chrome 으로 보이게 함
 app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|playnest)\/\S+/gi, '');
