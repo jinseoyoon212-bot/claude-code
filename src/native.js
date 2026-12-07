@@ -55,3 +55,37 @@ export function webglInfo() {
   gl?.getExtension('WEBGL_lose_context')?.loseContext();
   return glCache;
 }
+
+// 게임 서버에 미리 연결 (게임 화면을 열 때·앱 시작 때) → '플레이'를 누르면 연결 시간 없이 바로 받기 시작
+const warmed = new Set();
+export function preconnect(url, prefetch = false) {
+  let u; try { u = new URL(url, location.href); } catch { return; }
+  if (!/^https?:$/.test(u.protocol)) return;
+  if (desktop?.preconnect) desktop.preconnect(u.href);
+  const add = (rel, href) => { if (warmed.has(rel + href)) return; warmed.add(rel + href); const l = document.createElement('link'); l.rel = rel; l.href = href; if (rel === 'preconnect') l.crossOrigin = ''; document.head.append(l); };
+  add('preconnect', u.origin);
+  if (prefetch) add('prefetch', u.href);
+}
+
+// ───── 공식 PC·모바일 게임 (각 회사 공식 런처·앱으로 실행)
+// 설치 상태: { fortnite: 'Epic Games 런처' | null, ... }
+export async function officialStatus(list) {
+  if (desktop?.officialStatus) return desktop.officialStatus().catch(() => ({}));
+  if (GameView) {
+    const out = {};
+    for (const g of list) if (g.android) { try { out[g.id] = (await GameView.appInstalled({ pkg: g.android.pkg })).installed ? '설치된 앱' : null; } catch { out[g.id] = null; } }
+    return out;
+  }
+  return {};
+}
+// 결과: 'launched' | 'not-installed' | 'unsupported'
+export async function officialLaunch(g) {
+  if (desktop?.officialLaunch) return desktop.officialLaunch(g.id);
+  if (GameView && g.android) { try { return (await GameView.launchApp({ pkg: g.android.pkg })).launched ? 'launched' : 'not-installed'; } catch { return 'not-installed'; } }
+  return 'unsupported';
+}
+// 공식 클라우드 게임: Windows 앱은 앱 안의 새 창, 그 외는 브라우저
+export function officialCloud(g) {
+  if (desktop?.officialCloud) return desktop.officialCloud(g.id);
+  return openExternal(g.cloud.url);
+}

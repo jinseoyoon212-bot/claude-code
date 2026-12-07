@@ -37,6 +37,12 @@
         </provider>
     </application>
 
+    <!-- 공식 게임 앱이 설치되어 있는지 확인 (Android 11 이상) -->
+    <queries>
+        <package android:name="com.epicgames.fortnite" />
+        <package android:name="com.roblox.client" />
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />

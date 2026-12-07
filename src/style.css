@@ -477,7 +477,7 @@ main { padding: 4px 0 calc(100px + var(--safe-b)); margin-left: var(--side); min
 .roulette::after { content: ''; position: absolute; left: 50%; top: 8px; bottom: 8px; width: 4px; margin-left: -2px; border-radius: 4px; background: var(--accent); box-shadow: 0 0 20px var(--accent); }
 
 /* ── 플레이어 ── */
-.player { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: #000; animation: playerIn 0.6s var(--spring) both; }
+.player { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: #000; animation: playerIn 0.22s ease-out both; }
 .player.out { animation: playerOut 0.25s ease-in both; }
 @keyframes playerIn { from { opacity: 0; } }
 @keyframes playerOut { to { opacity: 0; } }

@@ -13,7 +13,7 @@ sports_basketball touch_app sports_mma groups accessibility_new view_in_ar skill
 stadia_controller language smart_toy link content_copy check_circle error waving_hand visibility sentiment_satisfied
 grid_view keyboard_arrow_down hourglass_top cards photo_library
 mobile_rotate open_in_new folder_open html content_paste speed description block
-menu left_panel_close left_panel_open`.split(/\s+/);
+menu left_panel_close left_panel_open verified devices`.split(/\s+/);
 
 const out = {};
 for (const n of NAMES) {

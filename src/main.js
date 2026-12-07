@@ -3,7 +3,8 @@ import { state, save, today, loadState, totals, recordPlay, toggleFavorite, rate
 import { catalog, loadCatalog, refreshCatalog, dailyPicks, search, catLabel } from './catalog.js';
 import * as cloud from './cloud.js';
 import { packFromZip, packFromFiles, packFromHtml, packFromRecord, packToZip, mountPackage, makeThumb, SHIM_DOC } from './runner.js';
-import { isAndroid, isDesktopApp, adBlockSupported, setAdBlock, setImmersive, setOrientation, keepAwake, openExternal, fetchText, webglInfo } from './native.js';
+import { isAndroid, isDesktopApp, adBlockSupported, setAdBlock, setImmersive, setOrientation, keepAwake, openExternal, fetchText, webglInfo, preconnect, officialStatus, officialLaunch, officialCloud } from './native.js';
+import { OFFICIAL, officialByKey, searchOfficial } from './official.js';
 import * as F from './features.js';
 import { $, $$, esc, num, fmtTime, icon, ICON, ACCENTS, applyTheme, sfx, haptic, toast, openSheet, pushOverlay, closeTop, dropOverlays, overlayCount, confetti, installInteractions } from './ui.js';
 
@@ -42,6 +43,7 @@ function offlineToGame(m) {
 }
 function getGame(key) {
   if (catalog.byKey.has(key)) return catalog.byKey.get(key);
+  if (officialByKey.has(key)) return officialByKey.get(key);
   const off = state.offline.find((g) => g.key === key);
   if (off) return offlineToGame(off);
   return communityCache.get(key) || null;
@@ -114,6 +116,9 @@ function renderGame(params) {
   const key = params.get('k') || '';
   const g = getGame(key);
   if (!g) { view.innerHTML = emptyBox(icon('search'), '게임을 찾을 수 없어요', '목록에서 삭제되었을 수 있어요.', '<a class="btn press" href="#/home">홈으로</a>'); return; }
+  if (g.official) { renderOfficial(g); return; }
+  // '플레이'를 누르기 전에 게임 서버 연결과 첫 페이지를 미리 받아 둠
+  if (g.online && g.url) preconnect(g.url, !g.link);
   const st = state.stats[key];
   const fav = state.favorites.includes(key);
   const r = state.ratings[key] || 0;
@@ -188,6 +193,60 @@ function renderGame(params) {
 
 }
 
+// ───────────── 공식 PC·모바일 게임 화면 ─────────────
+function renderOfficial(g) {
+  const fav = state.favorites.includes(g.key);
+  const platform = isDesktopApp ? 'pc' : isAndroid ? 'android' : 'web';
+  const where = [g.pc && 'Windows', g.android && 'Android', g.cloud && '클라우드'].filter(Boolean).join(' · ');
+  view.innerHTML = `<div class="game-page">
+    <div class="game-top"><button class="btn ghost sm press" id="g-back">${icon('arrow_back')} 뒤로</button><span class="crumb">${icon('verified')} 공식 게임</span></div>
+    <section class="game-hero">
+      <div class="hero-bg" style="background-image:url('${g.thumb}')"></div>
+      <div class="game-art"><img src="${g.thumb}" alt="" /></div>
+      <div class="game-info">
+        <span class="kicker">${icon('verified')} 공식 게임 · ${esc(g.dev)}</span>
+        <h1>${esc(g.title)}</h1>
+        <div class="meta"><span>${icon('sports_esports')} ${esc(g.genre)}</span><span>${icon('devices')} ${where}</span></div>
+        <p class="desc">${esc(g.desc)}</p>
+        <div class="game-actions" id="o-actions"><span class="note">확인하는 중…</span></div>
+        <p class="note" id="o-note" style="margin:12px 0 0;color:rgba(255,255,255,.72)"></p>
+      </div>
+    </section>
+    <div class="wrap" style="max-width:900px"><div class="card-box" style="margin-top:18px"><h3>${icon('info')} 어떻게 실행되나요?</h3>
+      <p class="note" style="margin:0">이 게임들은 회사의 공식 프로그램(런처·앱)과 안티치트로만 실행돼요. Astra Games는 게임을 직접 돌리지 않고, <b>설치된 공식 런처·앱을 바로 실행</b>하거나 <b>공식 클라우드 게임</b>을 열어 줘요. 계정과 결제는 각 공식 서비스에서 해요.</p></div></div>
+  </div>`;
+  $('#g-back').onclick = goBack;
+  const box = $('#o-actions'), note = $('#o-note');
+  const favBtn = `<button class="round glass press ${fav ? 'on' : ''}" id="o-fav" title="즐겨찾기">${icon('favorite')}</button>`;
+  officialStatus(OFFICIAL).then((st) => {
+    if (!box.isConnected) return;
+    const installed = st[g.id];
+    const btns = [];
+    if (platform === 'pc' && g.pc) btns.push(installed ? `<button class="btn big press" id="o-run">${icon('play_arrow')} 실행</button>` : `<button class="btn big press" id="o-install">${icon('download')} 설치하기</button>`);
+    if (platform === 'android' && g.android) btns.push(installed ? `<button class="btn big press" id="o-run">${icon('play_arrow')} 실행</button>` : `<button class="btn big press" id="o-install">${icon('download')} 설치하기</button>`);
+    if (platform === 'web' && g.pc) btns.push(`<button class="btn big press" id="o-install">${icon('open_in_new')} 공식 사이트</button>`);
+    if (g.cloud) btns.push(`<button class="btn ${btns.length ? 'ghost' : ''} big press" id="o-cloud">${icon('cloud')} 클라우드로 플레이</button>`);
+    if (g.pc?.install2) btns.push(`<button class="btn ghost sm press" id="o-install2">${esc(g.pc.install2[0])}</button>`);
+    box.innerHTML = btns.join('') + favBtn;
+    const lines = [];
+    if (installed) lines.push(`이 기기에 설치되어 있어요 · ${esc(installed)}로 실행해요`);
+    else if (platform === 'pc' && g.pc) lines.push(`이 PC에서 ${esc(g.pc.via)}를 찾지 못했어요. 설치한 뒤 다시 열어 주세요.`);
+    else if (platform === 'android' && !g.android) lines.push(g.note || 'Android에서는 공식 지원하지 않아요.');
+    if (g.cloud) lines.push(`클라우드: ${esc(g.cloud.name)} (${esc(g.cloud.note)})`);
+    if (g.note && platform !== 'android') lines.push(esc(g.note));
+    note.innerHTML = lines.join('<br>');
+    $('#o-run')?.addEventListener('click', async () => {
+      const r = await officialLaunch(g);
+      if (r === 'launched') { sfx.success?.(); toast(`${g.title}을(를) 실행했어요. 공식 ${platform === 'pc' ? g.pc.via : '앱'} 창을 확인해 주세요`, 3200, { icon: 'rocket_launch' }); }
+      else { toast('공식 런처·앱을 찾지 못했어요. 설치 페이지를 열게요', 2600, { icon: 'download' }); openExternal(platform === 'android' ? g.android.install : g.pc.install); }
+    });
+    $('#o-install')?.addEventListener('click', () => openExternal(platform === 'android' ? g.android.install : g.pc.install));
+    $('#o-install2')?.addEventListener('click', () => openExternal(g.pc.install2[1]));
+    $('#o-cloud')?.addEventListener('click', () => { officialCloud(g); toast(`${g.cloud.name}을(를) 여는 중…`, 2000, { icon: 'cloud' }); });
+    $('#o-fav').onclick = async (e) => { const on = await toggleFavorite(g.key); e.currentTarget.classList.toggle('on', on); toast(on ? '즐겨찾기에 추가했어요' : '즐겨찾기에서 뺐어요', 1800, { icon: 'favorite' }); };
+  });
+}
+
 async function shareGame(g) {
   const url = g.url || location.href;
   const text = `Astra Games에서 '${g.title}' 해보세요!`;
@@ -259,6 +318,9 @@ async function play(key) {
   el.className = 'player';
   const fav = state.favorites.includes(key);
   const landscape = g.w && g.h ? g.w >= g.h : null;
+  // 태블릿·PC처럼 화면이 넓은 기기는 게임이 세로형이어도 항상 가로 화면으로 (휴대폰만 게임 방향을 따름)
+  const wide = !isAndroid || Math.min(screen.width, screen.height) >= 600;
+  const orient = wide ? 'landscape' : landscape === false ? 'portrait' : 'landscape';
   el.innerHTML = `<div class="player-bar">
       <button class="icon-btn press" id="p-close" aria-label="닫기">${ICON.back}</button>
       <div class="title">${esc(g.title)}</div><span class="timer" id="p-time">0:00</span>
@@ -274,6 +336,8 @@ async function play(key) {
   const frame = document.createElement('iframe');
   frame.allow = 'autoplay; fullscreen; gamepad; accelerometer; gyroscope; clipboard-write; screen-wake-lock; xr-spatial-tracking';
   frame.setAttribute('allowfullscreen', '');
+  frame.loading = 'eager'; frame.setAttribute('fetchpriority', 'high');
+  if (isAndroid && wide) setOrientation('landscape');
   const k = renderScale();
   if (k < 1) stage.style.setProperty('--k', k);
   stage.append(frame); root.append(el);
@@ -291,12 +355,12 @@ async function play(key) {
     if (on) {
       if (!isAndroid && !document.fullscreenElement) el.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
       setImmersive(true);
-      if (isAndroid && landscape != null) setOrientation(landscape ? 'landscape' : 'portrait');
+      if (isAndroid && (wide || landscape != null)) setOrientation(orient);
       nudge();
     } else {
       fsExitAt = Date.now();
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-      setImmersive(false); if (isAndroid) setOrientation('auto');
+      setImmersive(false); if (isAndroid) setOrientation(wide ? 'landscape' : 'auto');
     }
   };
   const onFs = () => { if (!document.fullscreenElement && full && !isAndroid) setFull(false); };
@@ -349,7 +413,7 @@ async function play(key) {
 
   $('#p-close', el).onclick = closeTop;
   $('#p-full', el).onclick = () => setFull(!full);
-  let rot = landscape ? 'landscape' : 'portrait';
+  let rot = orient;
   $('#p-rotate', el)?.addEventListener('click', () => { rot = rot === 'landscape' ? 'portrait' : 'landscape'; setOrientation(rot); toast(rot === 'landscape' ? '가로 화면' : '세로 화면', 1200, { icon: 'mobile_rotate' }); });
   $('#p-ext', el)?.addEventListener('click', () => openExternal(g.url));
   $('#p-restart', el).onclick = () => {
@@ -362,6 +426,7 @@ async function play(key) {
     clearInterval(tick); clearTimeout(fadeT); removeEventListener('keydown', onKey);
     document.removeEventListener('fullscreenchange', onFs);
     setFull(false); keepAwake(false); unmount?.();
+    if (isAndroid) setOrientation('auto');
     document.body.classList.remove('playing');
     frame.src = 'about:blank'; // 게임을 바로 멈추고 메모리 반환
     el.classList.add('out'); setTimeout(() => el.remove(), 250); sfx.close();
@@ -445,6 +510,7 @@ function renderHome() {
   const daily = dailyPicks(30);
   const heroGames = [...(fy.length ? fy.slice(0, 2) : []), ...daily.slice(0, 5)].slice(0, 5);
   let html = heroHTML(heroGames);
+  html += rowHTML('공식 PC·모바일 게임', OFFICIAL, { emoji: `${icon('verified')}`, sub: '설치된 공식 런처·앱으로 바로 실행하거나 공식 클라우드로 플레이' });
   html += rowHTML('이어서 플레이', recent, { href: '#/library?tab=recent', variant: 'square', emoji: `${icon('history')}` });
   html += rowHTML('당신을 위한 추천', fy, { emoji: `${icon('kid_star')}`, sub: '플레이 기록·좋아요·즐겨찾기를 바탕으로 매일 골라요' });
   html += rowHTML('오늘의 TOP 10', daily.slice(5, 15), { emoji: `${icon('workspace_premium')}`, rank: true });
@@ -485,6 +551,7 @@ function renderSearch(params) {
   };
   const run = () => {
     let list = search(input.value, cat);
+    if (!cat) { const off = searchOfficial(input.value); if (off.length) list = [...off, ...list]; }
     if (sort !== 'rel') {
       list = [...list];
       if (sort === 'abc') list.sort((a, b) => a.title.localeCompare(b.title, 'ko'));
@@ -820,7 +887,7 @@ function renderMe() {
       <div class="list-btn"><span class="lbl">${icon('cloud')} 데이터 모드</span><small>${cloud.mode === 'cloud' ? '클라우드 (Firebase)' : '로컬 (이 기기에만 저장)'}</small></div>
       <div class="list-btn"><span class="lbl">${icon('database')} 저장 공간</span><small id="s-storage">계산 중…</small></div>
       <button class="list-btn press" id="s-reset"><span class="lbl" style="color:#f87171">${icon('delete')} 플레이 기록 초기화</span><small></small></button></div>
-    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">Astra Games v3.3.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임 광고는 '광고 차단' 설정으로 끌 수 있어요(앱 전용).</p></div>`;
+    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">Astra Games v3.4.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임 광고는 '광고 차단' 설정으로 끌 수 있어요(앱 전용).</p></div>`;
   view.innerHTML = `<div class="wrap" style="max-width:1200px">${profile}${stats}<div class="two-col"><div>${chart}</div><div>${auth}${settings}</div></div></div>`;
 
   $('#me-avatar').onclick = openProfileEdit;
@@ -1040,6 +1107,8 @@ addEventListener('online', () => toast('다시 온라인이에요!', 1800, { ico
   cloud.onUser(() => { updateChrome(); if (current === 'me' || current === 'rank') refreshCurrent(); });
   cloud.initAuth().catch((e) => console.warn('auth', e));
   route();
+  // 게임·썸네일 서버에 미리 연결해 두기 (첫 게임도 빨리 뜨게)
+  for (const u of ['https://html5.gamemonetize.co/', 'https://img.gamemonetize.com/']) preconnect(u);
   // 시작 화면: 애니메이션이 끝날 때까지(약 2.6초) 보여 주고 사라짐. 애니메이션 '줄이기'면 바로 닫음
   const splash = $('#splash');
   const wait = state.settings.motion === 'reduced' ? 0 : Math.max(0, 2700 - (performance.now() - (window.__splashAt || 0)));

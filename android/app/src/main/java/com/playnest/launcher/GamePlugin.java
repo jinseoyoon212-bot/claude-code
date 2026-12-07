@@ -2,6 +2,10 @@ package com.playnest.launcher;
 
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import com.getcapacitor.JSObject;
+import java.util.Arrays;
+import java.util.List;
 import android.net.Uri;
 import android.view.Window;
 import android.view.WindowManager;
@@ -66,5 +70,26 @@ public class GamePlugin extends Plugin {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         getContext().startActivity(i);
         call.resolve();
+    }
+
+    /** 공식 게임 앱(설치된 경우)만 실행. 아무 앱이나 열지 않도록 목록으로 제한 */
+    static final List<String> OFFICIAL_APPS = Arrays.asList("com.epicgames.fortnite", "com.roblox.client");
+
+    @PluginMethod
+    public void appInstalled(PluginCall call) {
+        String pkg = call.getString("pkg", "");
+        JSObject r = new JSObject();
+        r.put("installed", OFFICIAL_APPS.contains(pkg) && getContext().getPackageManager().getLaunchIntentForPackage(pkg) != null);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void launchApp(PluginCall call) {
+        String pkg = call.getString("pkg", "");
+        JSObject r = new JSObject();
+        Intent i = OFFICIAL_APPS.contains(pkg) ? getContext().getPackageManager().getLaunchIntentForPackage(pkg) : null;
+        if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); getContext().startActivity(i); }
+        r.put("launched", i != null);
+        call.resolve(r);
     }
 }
