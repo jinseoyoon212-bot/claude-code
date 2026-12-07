@@ -820,7 +820,7 @@ function renderMe() {
       <div class="list-btn"><span class="lbl">${icon('cloud')} 데이터 모드</span><small>${cloud.mode === 'cloud' ? '클라우드 (Firebase)' : '로컬 (이 기기에만 저장)'}</small></div>
       <div class="list-btn"><span class="lbl">${icon('database')} 저장 공간</span><small id="s-storage">계산 중…</small></div>
       <button class="list-btn press" id="s-reset"><span class="lbl" style="color:#f87171">${icon('delete')} 플레이 기록 초기화</span><small></small></button></div>
-    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">Astra Games v3.1.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임 광고는 '광고 차단' 설정으로 끌 수 있어요(앱 전용).</p></div>`;
+    <div class="card-box"><h3>${icon('info')} 정보</h3><p class="note" style="margin:0">Astra Games v3.2.0 · 단축키: <b>/</b> 검색, <b>R</b> 랜덤, <b>F</b> 전체 화면(플레이 중), <b>Esc</b> 닫기<br>게임 목록은 GameMonetize 퍼블리셔 피드에서 제공되며 각 게임의 권리는 해당 개발사에 있습니다. 온라인 게임 광고는 '광고 차단' 설정으로 끌 수 있어요(앱 전용).</p></div>`;
   view.innerHTML = `<div class="wrap" style="max-width:1200px">${profile}${stats}<div class="two-col"><div>${chart}</div><div>${auth}${settings}</div></div></div>`;
 
   $('#me-avatar').onclick = openProfileEdit;
@@ -966,7 +966,7 @@ const LOGO_MARK = '<svg class="logo-mark" viewBox="0 0 940 536" aria-hidden="tru
 function updateChrome() {
   const mini = Boolean(state.settings.sideMini);
   document.documentElement.classList.toggle('side-mini', mini);
-  $('#sidebar').innerHTML = `<a class="brand press" href="#/home" aria-label="Astra Games 홈" title="Astra Games">${LOGO_MARK}${mini ? '' : '<span class="wordmark">Astra Games</span>'}</a>
+  $('#sidebar').innerHTML = `<a class="brand press" href="#/home" aria-label="Astra Games 홈" title="Astra Games">${LOGO_MARK}${mini ? '' : '<span class="wordmark">Games</span>'}</a>
     ${NAV.map(([id, label, ic]) => `<a href="#/${id}" data-tab="${id}" class="nav press ${current === id ? 'on' : ''}" title="${label}" aria-label="${label}">${icon(ic)}<span>${label}</span></a>`).join('')}
     ${mini ? '' : `${state.collections.length ? `<h4>내 컬렉션</h4>${state.collections.slice(0, 6).map((c) => `<a class="side-cat press" href="#/collection?id=${c.id}"><span>${esc(c.emoji)}</span><span>${esc(c.name)}</span><span>${c.keys.length}</span></a>`).join('')}` : ''}
     <h4>카테고리</h4>${catalog.cats.slice(0, 10).map((c) => `<a class="side-cat press" href="#/search?cat=${encodeURIComponent(c)}"><span>${catEmoji(c)}</span><span>${esc(catLabel(c))}</span><span>${num(catalog.byCat.get(c).length)}</span></a>`).join('')}`}
@@ -1040,8 +1040,12 @@ addEventListener('online', () => toast('다시 온라인이에요!', 1800, { ico
   cloud.onUser(() => { updateChrome(); if (current === 'me' || current === 'rank') refreshCurrent(); });
   cloud.initAuth().catch((e) => console.warn('auth', e));
   route();
-  setTimeout(() => $('#splash').classList.add('gone'), 150);
-  if (!state.onboarded) setTimeout(openOnboarding, 700);
+  // 시작 화면: 애니메이션이 끝날 때까지(약 2.6초) 보여 주고 사라짐. 애니메이션 '줄이기'면 바로 닫음
+  const splash = $('#splash');
+  const wait = state.settings.motion === 'reduced' ? 0 : Math.max(0, 2700 - (performance.now() - (window.__splashAt || 0)));
+  setTimeout(() => splash.classList.add('gone'), wait);
+  setTimeout(() => splash.remove(), wait + 900);
+  if (!state.onboarded) setTimeout(openOnboarding, wait + 500);
   // 새 게임 확인 (하루 1번)
   const last = await kvGet('lastRefresh', 0);
   if (navigator.onLine && Date.now() - last > 864e5) {
