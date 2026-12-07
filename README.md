@@ -4,7 +4,7 @@
 
 - **로고 (v3.0)**: Astra Games 삼각형 A 마크. 모바일 상단·접힌 사이드바는 마크만, 펼친 사이드바는 마크 + "Astra Games"
 - **로고 글자 (v3.2)**: 펼친 사이드바와 시작 화면은 "(마크) Games". 글꼴은 느림보 고딕(SlowGothic, 눈누 무료 폰트)이며 앱에 내장(`src/fonts/SlowGothic.woff2`)해서 오프라인에서도 표시
-- **시작 화면 (v3.2)**: 약 2.7초. 로고 선이 그려지고 → 채워지며 초록 빛이 번쩍 → 고리·빛 알갱이가 퍼지고 → "Games" 글자가 한 자씩 올라오고 → 로고에 빛이 훑고 지나감. 배경은 원근 격자와 회전하는 빛줄기, 아래 로딩 줄. 화면을 누르면 건너뜀, 애니메이션 '줄이기' 설정이면 바로 닫힘
+- **시작 화면 (v3.3)**: 약 2.7초. 검은 배경 뒤로 형태 없는 초록 빛(크게 흐린 빛 3겹)이 은은하게 번지며 천천히 움직이고, 로고는 흐릿함→선명하게, "Games"는 넓은 글자 간격이 천천히 좁혀지며 나타난 뒤 옅은 광택이 지나감. 필름 입자·가장자리 어둡게 처리, 머리카락처럼 가는 로딩 줄. 화면을 누르면 건너뜀
 - **디자인 (v3.0)**: 게임 콘솔 대시보드 스타일. 네모난 타일(모서리 4px), 평면 단색 패널, 마우스·키보드 포커스 시 흰 테두리 + 살짝 확대, 사이드바 왼쪽 강조 막대, 화면 폭 전체의 하단 탭바, 기본 포인트 색 그린
 - **폰트**: Windows 는 Segoe UI, 그 외(Android 등)와 한글은 Pretendard
 - **이름이 바뀌어도 그대로인 것**: 앱 ID `com.playnest.launcher`, 백업 파일 형식 → 기존 저장 기록·업데이트 설치가 그대로 이어짐
@@ -47,7 +47,7 @@
 ```bash
 npm ci
 npm run dev            # 브라우저에서 개발
-npm run dist:win       # Windows: release/Astra Games Setup 3.2.0.exe (설치형) + AstraGames-3.2.0-portable.exe
+npm run dist:win       # Windows: release/Astra Games Setup 3.3.0.exe (설치형) + AstraGames-3.3.0-portable.exe
 npm run dist:android   # Android: android/app/build/outputs/apk/release/app-release.apk  (Android SDK 필요)
 ```
 
