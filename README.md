@@ -13,16 +13,6 @@
 - **게임 실행 최적화 (v3.4)**: 게임 페이지를 여는 순간 게임 서버에 미리 연결(preconnect)·게임 첫 페이지를 미리 받아 둠(prefetch). 게임 창은 지연 없이 최우선 순위로 로딩, 플레이어 열림 애니메이션 0.22초로 단축. Windows는 디스크 캐시 2GB(두 번째 실행부터 훨씬 빠름), 창이 가려져도 게임 속도 저하 없음, GPU 래스터 기능 켬
 - **광고 완전 삭제 (v3.4)**: 게임이 불러오는 GameMonetize 광고 SDK 자체를 앱에 들어 있는 빈 SDK(`public/gm-sdk-stub.js`)로 바꿔 끼움 → 광고 화면, "5초 뒤 건너뛰기" 카운트다운, 광고 대기 시간이 모두 사라지고 게임이 바로 시작. 보상형 광고는 시청 완료로 처리돼 보상도 그대로 받음
 - **가로 화면 고정 (v3.4)**: 데스크톱과 태블릿(화면 짧은 변 600dp 이상)은 세로 게임도 항상 가로 화면으로 실행. 휴대폰은 기존처럼 게임 방향을 따름
-- **공식 게임 (v3.4)**: 포트나이트·발로란트·사이버펑크 2077·로블록스. 홈 맨 위 '공식 PC·모바일 게임' 줄과 검색에 나옴. 이 게임들은 회사의 공식 런처와 안티치트로만 돌아가기 때문에 앱 안에서 직접 돌리지 않고, **설치된 공식 런처·앱을 바로 실행**하거나 **공식 클라우드 게임**을 앱 창으로 엶 (`electron/official.cjs`, `src/official.js`)
-
-  | 게임 | Windows | Android | 클라우드 |
-  |---|---|---|---|
-  | Fortnite | Epic Games 런처로 바로 실행 | 설치된 앱 실행 | Xbox 클라우드 게이밍 (무료, Microsoft 계정) |
-  | VALORANT | Riot 클라이언트로 바로 실행 | 공식 미지원 | 없음 |
-  | Cyberpunk 2077 | Steam 또는 GOG Galaxy로 실행 | 공식 미지원 | GeForce NOW (게임 구매·NVIDIA 계정 필요) |
-  | Roblox | 공식 사이트 → 설치된 Roblox 실행 | 설치된 앱 실행 | 없음 |
-
-  설치가 안 되어 있으면 '설치하기'가 공식 다운로드 페이지를 엶
 - **게임 화면**: 게임을 누르면 팝업이 아니라 독립된 페이지(`#/game?k=…`)로 이동. 뒤로가기 버튼, 브라우저/안드로이드 뒤로가기 모두 지원
 
 | 기능 | 설명 |
@@ -60,7 +50,7 @@
 ```bash
 npm ci
 npm run dev            # 브라우저에서 개발
-npm run dist:win       # Windows: release/Astra Games Setup 3.4.0.exe (설치형) + AstraGames-3.4.0-portable.exe
+npm run dist:win       # Windows: release/Astra Games Setup 3.4.1.exe (설치형) + AstraGames-3.4.1-portable.exe
 npm run dist:android   # Android: android/app/build/outputs/apk/release/app-release.apk  (Android SDK 필요)
 ```
 
@@ -77,11 +67,17 @@ npm run dist:android   # Android: android/app/build/outputs/apk/release/app-rele
 1. [Firebase 콘솔](https://console.firebase.google.com)에서 프로젝트를 만들고 **웹 앱**을 추가합니다.
 2. Authentication → 로그인 방법에서 **이메일/비밀번호**와 **Google**을 켭니다.
 3. Firestore와 Storage를 만들고, `firebase/firestore.rules`, `firebase/storage.rules`를 붙여 넣습니다.
-4. `.env.example`을 `.env`로 복사하고 값을 채운 다음 다시 빌드합니다.
+4. 프로젝트 설정 → 내 앱 → 웹 앱의 `firebaseConfig` 코드를 통째로 복사해 `firebase-config.txt`로 저장하고 실행합니다:
+   ```bash
+   node scripts/firebase-setup.mjs firebase-config.txt "<웹 클라이언트 ID>"   # .env, .firebaserc 작성
+   npx firebase-tools login
+   npx firebase-tools deploy --only firestore:rules,storage                  # 보안 규칙 올리기
+   ```
+   그다음 다시 빌드합니다. (`.env.example`을 `.env`로 복사해 직접 채워도 됩니다)
 5. Android 구글 로그인:
    - `VITE_GOOGLE_WEB_CLIENT_ID`에 Authentication → Google → "웹 SDK 구성"의 **웹 클라이언트 ID**를 넣습니다.
    - Firebase 프로젝트에 Android 앱(`com.playnest.launcher`)을 추가하고, APK 서명 키의 **SHA-1**을 등록합니다.
-   - SHA-1 확인: `keytool -list -v -keystore android/release.jks`
+   - SHA-1 확인: `keytool -list -v -keystore android/release.jks` (현재 배포 APK의 SHA-1: `cec59dbf24253ef865453af878df3a074c65087e`)
 6. Windows 앱은 `http://localhost:41730`에서 화면을 띄웁니다. `localhost`는 Firebase가 기본으로 허용하는 도메인이라서 따로 추가하지 않아도 됩니다.
 
 ## 게임 제작자용: 보안

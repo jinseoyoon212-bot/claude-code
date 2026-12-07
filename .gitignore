@@ -9,3 +9,4 @@ android/local.properties
 *.jks
 android/keystore.properties
 .env
+.firebaserc

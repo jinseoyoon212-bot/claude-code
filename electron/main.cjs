@@ -7,7 +7,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { isAdHost } = require('./adblock.cjs');
-const official = require('./official.cjs');
 const PORTS = [41730, 41731, 41732];
 const ROOT = path.join(__dirname, '..', 'dist');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
@@ -77,18 +76,6 @@ function blockAds() {
 // 게임 서버에 미리 연결해 두기 (게임 화면을 열 때) → '플레이'를 누르면 연결 시간 없이 바로 받기 시작
 ipcMain.handle('pn:preconnect', (_e, url) => {
   try { const u = new URL(String(url)); if (/^https?:$/.test(u.protocol)) session.defaultSession.preconnect({ url: u.origin, numSockets: 4 }); } catch {}
-});
-// 공식 PC 게임: 설치 여부 / 공식 런처로 실행 / 공식 클라우드 게임 창
-ipcMain.handle('pn:official-status', () => official.status());
-ipcMain.handle('pn:official-launch', (_e, id) => official.launch(String(id), (url) => shell.openExternal(url)));
-ipcMain.handle('pn:official-cloud', (_e, id) => {
-  const url = official.CLOUD[String(id)]; if (!url) return false;
-  const w = new BrowserWindow({ width: 1366, height: 820, backgroundColor: '#000', autoHideMenuBar: true, title: 'Astra Games · 클라우드 게임',
-    webPreferences: { contextIsolation: true, sandbox: true, partition: 'persist:cloud' } });
-  w.webContents.setWindowOpenHandler(({ url: u }) => ({ action: /^https:\/\//.test(u) ? 'allow' : 'deny' }));
-  w.webContents.on('before-input-event', (e, input) => { if (input.type === 'keyDown' && input.key === 'F11') w.setFullScreen(!w.isFullScreen()); });
-  w.loadURL(url);
-  return true;
 });
 ipcMain.handle('pn:open-external', (_e, url) => { if (isWeb(url)) shell.openExternal(url); });
 
