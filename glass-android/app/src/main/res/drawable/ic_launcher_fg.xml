@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- 유리 구슬 본체 -->
+    <path android:pathData="M54,54 m-25,0 a25,25 0 1,0 50,0 a25,25 0 1,0 -50,0">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="32" android:startY="30" android:endX="76" android:endY="80">
+                <item android:offset="0" android:color="#88FFFFFF"/>
+                <item android:offset="0.5" android:color="#26FFFFFF"/>
+                <item android:offset="1" android:color="#55FFFFFF"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 림 라이트 -->
+    <path android:pathData="M54,54 m-25,0 a25,25 0 1,0 50,0 a25,25 0 1,0 -50,0" android:strokeWidth="1.6" android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="30" android:startY="30" android:endX="78" android:endY="78">
+                <item android:offset="0" android:color="#FFFFFFFF"/>
+                <item android:offset="0.45" android:color="#22FFFFFF"/>
+                <item android:offset="1" android:color="#CCFFFFFF"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 스페큘러 하이라이트 -->
+    <path android:pathData="M44,40 m-9,0 a9,5.5 0 1,0 18,0 a9,5.5 0 1,0 -18,0" android:fillColor="#B3FFFFFF"/>
+    <path android:pathData="M66,67 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#88FFFFFF"/>
+</vector>
