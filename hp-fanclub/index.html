@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harry Potter fan club board</title>
+<meta name="claude:search" content="A Harry Potter fan club dashboard drawn as a whiteboard with marker handwriting, sticky notes for upcoming meetings, character cards filterable by Hogwarts house, and a list of official members. It has a shared chat room for members and an HPFT (Harry Potter Fan Test) tab: a 15-question English quiz in easy, medium and hard parts that ends with a certificate stamped PASSED or FAILED. Like a club noticeboard, trivia quiz and member chat in one.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Permanent+Marker&family=Caveat:wght@500;700&family=Cinzel:wght@600;800&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#d9dcdf,#0f1413);--board:light-dark(#fbfcfb,#1b2421);--ink:light-dark(#1c2430,#e9efe9);--soft:light-dark(#5b6573,#a9b6ae);
+--line:light-dark(#dfe3e6,#2c3833);--red:light-dark(#b3202a,#ff7a7a);--blue:light-dark(#1f4fbf,#8fb0ff);--green:light-dark(#18794a,#62d394);--gold:light-dark(#9a6b00,#f2c14e);
+--frame:light-dark(#b9bfc5,#3a4440);--note:#ffe98a;--note2:#bdf0d0;--note3:#ffc8d2;--note4:#c9dcff;--noteink:#2a2416}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{margin:0;font-family:"Permanent Marker",cursive;font-weight:400;line-height:1.05}
+button,input,select{font:inherit;font-size:16px}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:16px}
+header.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:8px 4px 14px}
+header.top h1{font-size:clamp(32px,5vw,48px);color:var(--red)}
+header.top h1 span{color:var(--ink)}
+nav.tabs{display:flex;gap:8px;flex-wrap:wrap}
+nav.tabs button{min-height:44px;padding:6px 18px;border:2px solid var(--ink);border-radius:999px;background:var(--board);color:var(--ink);font-family:"Permanent Marker",cursive;font-size:17px}
+nav.tabs button[aria-selected=true]{background:var(--ink);color:var(--board)}
+.board{background:var(--board);border:12px solid var(--frame);border-radius:14px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08),0 10px 30px rgba(0,0,0,.18);padding:clamp(16px,3vw,32px);position:relative;
+background-image:radial-gradient(var(--line) 1.2px,transparent 1.3px);background-size:26px 26px}
+.tray{height:14px;margin:-6px 24px 0;background:var(--frame);border-radius:0 0 10px 10px;display:flex;gap:10px;justify-content:flex-end;padding:0 30px}
+.tray i{display:block;width:54px;height:10px;border-radius:5px;margin-top:2px}
+.view[hidden]{display:none}
+.marker{font-family:"Caveat",cursive;font-size:22px;line-height:1.2}
+.sec h2{font-size:clamp(26px,3.4vw,34px);margin-bottom:12px}
+.sec h2 u{text-decoration-thickness:3px;text-underline-offset:6px}
+.grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:28px}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:center;border-bottom:3px dashed var(--line);padding-bottom:22px;margin-bottom:24px}
+.hero h2{font-size:clamp(30px,4.6vw,46px);color:var(--blue)}
+.hero p{margin:8px 0 0;max-width:62ch}
+.count{display:flex;gap:10px;flex-wrap:wrap}
+.count div{background:var(--ink);color:var(--board);border-radius:10px;padding:10px 14px;text-align:center;min-width:74px}
+.count b{display:block;font-family:"Permanent Marker";font-size:30px;line-height:1}
+.count small{font-size:13px}
+@media(max-width:700px){.hero{grid-template-columns:minmax(0,1fr)}}
+/* stickies */
+.notes{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:18px}
+.note{background:var(--note);color:var(--noteink);padding:16px 14px 14px;box-shadow:0 6px 12px rgba(0,0,0,.18);position:relative;transform:rotate(var(--r,-1.5deg))}
+.note::before{content:"";position:absolute;top:-9px;left:50%;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:var(--pin,#c62828);box-shadow:0 2px 3px rgba(0,0,0,.35)}
+.note .d{font-family:"Permanent Marker";font-size:22px;line-height:1.1}
+.note .t{font-family:"Caveat";font-size:24px;font-weight:700;line-height:1.1;margin:6px 0 4px}
+.note p{margin:0;font-size:14px}
+.note.next{outline:3px solid var(--red);outline-offset:4px}
+.tag{display:inline-block;font-size:13px;font-weight:800;background:rgba(0,0,0,.1);border-radius:6px;padding:1px 7px;margin-top:8px}
+.sample{font-size:13px;color:var(--soft);margin:10px 0 0}
+/* houses */
+.houses{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.house{border:3px solid var(--c);border-radius:14px;padding:12px;background:color-mix(in srgb,var(--c) 10%,transparent)}
+.house h3{font-size:22px;color:var(--c)}
+.house p{margin:4px 0 0;font-size:14px}
+.sw{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;margin-right:2px;border:1px solid rgba(0,0,0,.2)}
+/* characters */
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.filters button{min-height:44px;padding:4px 14px;border-radius:10px;border:2px solid var(--ink);background:transparent;color:var(--ink);font-weight:800}
+.filters button[aria-pressed=true]{background:var(--ink);color:var(--board)}
+.chars{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.ch{border:2px solid var(--ink);border-radius:14px 14px 14px 4px;padding:12px 14px;background:var(--board);display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;align-items:start}
+.ch .av{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-family:"Permanent Marker";font-size:20px;color:#fff;background:var(--c)}
+.ch h3{font-family:"Caveat";font-weight:700;font-size:25px}
+.ch .h{font-size:13px;font-weight:800;color:var(--c)}
+.ch p{margin:4px 0 0;font-size:14px}
+.ch .f{color:var(--soft)}
+.full{grid-column:1/-1}
+.members{display:flex;flex-wrap:wrap;gap:8px}
+.members span{border:2px solid var(--green);color:var(--green);border-radius:999px;padding:2px 12px;font-weight:800;font-size:15px}
+.rules{margin:0;padding-left:22px}
+.rules li{margin:4px 0}
+.arrow{width:90px;height:40px;color:var(--red);vertical-align:middle}
+/* chat */
+.chat{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:24px}
+@media(max-width:820px){.chat{grid-template-columns:minmax(0,1fr)}}
+.msgs{border:2px solid var(--ink);border-radius:14px;height:min(60vh,520px);overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--board)}
+.msg{max-width:80%;align-self:flex-start;border-radius:14px 14px 14px 4px;padding:8px 12px;background:color-mix(in srgb,var(--c,#888) 14%,var(--board));border:2px solid var(--c,#888)}
+.msg.me{align-self:flex-end;border-radius:14px 14px 4px 14px}
+.msg .who{font-weight:800;font-size:14px;color:var(--c)}
+.msg .when{font-size:13px;color:var(--soft);margin-left:6px;font-weight:400}
+.msg .txt{white-space:pre-wrap;overflow-wrap:anywhere}
+.empty{margin:auto;color:var(--soft);text-align:center}
+form.send{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+form.send input{flex:1 1 220px;min-height:48px;border:2px solid var(--ink);border-radius:12px;padding:8px 12px;background:var(--board);color:var(--ink)}
+.btn{min-height:48px;padding:8px 22px;border-radius:12px;border:2px solid var(--ink);background:var(--ink);color:var(--board);font-weight:800}
+.btn.ghost{background:transparent;color:var(--ink)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+label{display:block;font-weight:800;font-size:14px;margin:12px 0 4px}
+.side input,.side select,.start input{width:100%;min-height:48px;border:2px solid var(--ink);border-radius:12px;padding:8px 12px;background:var(--board);color:var(--ink)}
+.status{font-size:14px;color:var(--soft);margin-top:10px}
+/* test */
+.start{max-width:560px;margin:0 auto;text-align:center}
+.start h2{font-size:clamp(30px,4.4vw,44px);color:var(--green)}
+.start ul{text-align:left;margin:16px auto;max-width:420px}
+.start form{display:grid;gap:12px;text-align:left}
+.logo{display:block;margin:0 auto 10px}
+.parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:18px}
+.part{font-weight:800;font-size:14px}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--c);transition:width .3s}
+.q{max-width:760px;margin:0 auto}
+.q .lvl{font-family:"Permanent Marker";font-size:20px;color:var(--c)}
+.q h3{font-family:Nunito;font-weight:800;font-size:clamp(22px,3vw,28px);line-height:1.25;margin:8px 0 18px}
+.opts{display:grid;gap:10px}
+.opt{display:flex;gap:12px;align-items:center;text-align:left;min-height:56px;padding:10px 14px;border:2px solid var(--ink);border-radius:12px;background:var(--board);color:var(--ink);font-size:17px}
+.opt b{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;border:2px solid var(--ink);font-size:15px}
+.opt[aria-checked=true]{background:var(--ink);color:var(--board)}
+.opt[aria-checked=true] b{border-color:var(--board)}
+.qnav{display:flex;justify-content:space-between;gap:10px;margin-top:20px;flex-wrap:wrap}
+/* certificate */
+.cert{position:relative;max-width:820px;margin:0 auto;background:#fffdf7;color:#1b1b1b;border:3px solid #a8842a;outline:10px double #a8842a;outline-offset:-22px;padding:clamp(36px,6vw,64px) clamp(26px,6vw,70px);text-align:center;box-shadow:0 16px 40px rgba(0,0,0,.25);overflow:hidden}
+.cert .k{font-family:Cinzel;font-weight:800;letter-spacing:.06em;font-size:clamp(20px,3vw,30px);margin:6px 0 4px}
+.cert .sub{font-family:Cinzel;font-size:15px;color:#555}
+.cert .nm{font-family:Caveat;font-weight:700;font-size:clamp(40px,7vw,64px);line-height:1.1;margin:18px 0 4px;border-bottom:2px solid #a8842a;display:inline-block;padding:0 24px;overflow-wrap:anywhere}
+.cert .meta{display:flex;justify-content:center;gap:24px;flex-wrap:wrap;margin-top:16px;font-family:Cinzel;font-size:15px}
+.stamp{position:absolute;right:clamp(10px,6%,60px);bottom:clamp(60px,18%,120px);transform:rotate(-14deg);font-family:"Permanent Marker";font-size:clamp(40px,8vw,72px);letter-spacing:.06em;color:var(--sc);border:7px double var(--sc);border-radius:14px;padding:4px 22px;opacity:.9;mix-blend-mode:multiply;
+-webkit-mask:repeating-radial-gradient(circle at 30% 40%,#000 0 3px,rgba(0,0,0,.82) 3px 5px);mask:repeating-radial-gradient(circle at 30% 40%,#000 0 3px,rgba(0,0,0,.82) 3px 5px)}
+.stamp.go{animation:slam .55s cubic-bezier(.3,1.6,.5,1) both}
+.cert.go{animation:thud .4s .38s both}
+@keyframes slam{0%{opacity:0;transform:rotate(-30deg) scale(3.4)}60%{opacity:1;transform:rotate(-12deg) scale(.88)}100%{opacity:.9;transform:rotate(-14deg) scale(1)}}
+@keyframes thud{0%,100%{transform:none}25%{transform:translate(-4px,3px)}50%{transform:translate(4px,-2px)}75%{transform:translate(-2px,1px)}}
+@media(prefers-reduced-motion:reduce){.stamp.go,.cert.go{animation:none}}
+.verdict{max-width:760px;margin:26px auto 0;text-align:center;font-size:19px;font-weight:600;padding:16px 20px;border-radius:14px;border:3px solid var(--vc);color:var(--ink);background:color-mix(in srgb,var(--vc) 10%,var(--board));opacity:0}
+.verdict.go{animation:fade .5s .8s both}
+@keyframes fade{to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.verdict{opacity:1}.verdict.go{animation:none}}
+.review{max-width:760px;margin:24px auto 0}
+.review summary{cursor:pointer;font-weight:800;min-height:44px;display:flex;align-items:center}
+.review ol{padding-left:24px}
+.review li{margin:6px 0}
+.ok{color:var(--green);font-weight:800}.no{color:var(--red);font-weight:800}
+.center{text-align:center;margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>Hogwarts Hangout <span>· HP fan club</span></h1>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" id="t-board" aria-controls="board" aria-selected="true">Board</button>
+      <button role="tab" id="t-chat" aria-controls="chat" aria-selected="false">Chat room</button>
+      <button role="tab" id="t-test" aria-controls="test" aria-selected="false">HPFT</button>
+    </nav>
+  </header>
+
+  <main class="board">
+    <!-- BOARD -->
+    <section id="board" class="view" role="tabpanel" aria-labelledby="t-board">
+      <div class="hero">
+        <div>
+          <h2 id="nextTitle">Next meeting</h2>
+          <p class="marker" id="nextInfo"></p>
+        </div>
+        <div class="count" id="countdown" aria-live="polite"></div>
+      </div>
+
+      <div class="grid">
+        <div class="sec">
+          <h2><u>Meetings</u> <svg class="arrow" viewBox="0 0 90 40" aria-hidden="true"><path d="M4 30 C30 6 56 6 80 22 M68 14 l13 8 -14 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></h2>
+          <div class="notes" id="notes"></div>
+          <p class="sample">Sample schedule — change dates and places to your club's own.</p>
+        </div>
+        <div class="sec">
+          <h2 style="color:var(--gold)"><u>The four houses</u></h2>
+          <div class="houses" id="houses"></div>
+          <h2 style="margin-top:22px;color:var(--blue)"><u>Club rules</u></h2>
+          <ol class="rules marker">
+            <li>New members take the <b>HPFT</b> — 13 of 15 to join.</li>
+            <li>Spoilers for the new series go in a spoiler thread.</li>
+            <li>House pride yes, house wars no.</li>
+            <li>Bring snacks (Chocolate Frogs count).</li>
+          </ol>
+        </div>
+
+        <div class="sec full">
+          <h2 style="color:var(--red)"><u>Who's who</u></h2>
+          <div class="filters" id="filters"></div>
+          <div class="chars" id="chars"></div>
+        </div>
+
+        <div class="sec full">
+          <h2 style="color:var(--green)"><u>Official members</u> <span class="marker" style="font-size:20px;color:var(--soft)">(passed the HPFT)</span></h2>
+          <div class="members" id="members"><span style="border-color:var(--soft);color:var(--soft)">Loading…</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAT -->
+    <section id="chat" class="view" role="tabpanel" aria-labelledby="t-chat" hidden>
+      <div class="chat">
+        <div>
+          <h2 class="sec" style="font-size:clamp(26px,3.4vw,34px);margin-bottom:12px;color:var(--blue)">Common room chat</h2>
+          <div class="msgs" id="msgs" aria-live="polite"><p class="empty">Connecting to the common room…</p></div>
+          <form class="send" id="sendForm" autocomplete="off">
+            <input id="msgIn" maxlength="500" placeholder="Say something magical…" aria-label="Message">
+            <button class="btn" id="sendBtn">Send</button>
+          </form>
+          <p class="status" id="chatStatus"></p>
+        </div>
+        <aside class="side">
+          <h2 style="font-size:24px">Your badge</h2>
+          <label for="nick">Display name</label>
+          <input id="nick" maxlength="30" placeholder="e.g. Luna fan">
+          <label for="house">House</label>
+          <select id="house"></select>
+          <p class="status">Everyone with access to this page sees the chat. Your name and house are remembered on this device.</p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TEST -->
+    <section id="test" class="view" role="tabpanel" aria-labelledby="t-test" hidden>
+      <div id="testStart" class="start">
+        <svg class="logo" id="logoA" width="120" height="120" viewBox="0 0 120 120" aria-label="HPFT logo"></svg>
+        <h2>Harry Potter Fan Test</h2>
+        <p>The entrance exam for new members of the club.</p>
+        <ul>
+          <li>15 questions in English</li>
+          <li>Part 1 — Easy (5) · Part 2 — Medium (5) · Part 3 — Hard (5)</li>
+          <li>Pass mark: <b>2 wrong answers or fewer</b></li>
+        </ul>
+        <form id="startForm">
+          <label for="fullName" style="margin:0">Full name</label>
+          <input id="fullName" maxlength="40" required placeholder="Enter your full name">
+          <button class="btn" id="startBtn" disabled>Start the test</button>
+        </form>
+      </div>
+      <div id="testRun" hidden></div>
+      <div id="testDone" hidden></div>
+    </section>
+  </main>
+  <div class="tray" aria-hidden="true"><i style="background:#b3202a"></i><i style="background:#1f4fbf"></i><i style="background:#18794a"></i></div>
+</div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+/* ---------- tabs ---------- */
+const tabs=[...document.querySelectorAll('[role=tab]')];
+function show(id){tabs.forEach(t=>{const on=t.getAttribute('aria-controls')===id;t.setAttribute('aria-selected',on);document.getElementById(t.getAttribute('aria-controls')).hidden=!on});
+ if(location.hash.slice(1)!==id)history.replaceState(null,'','#'+id);if(id==='chat')scrollMsgs()}
+tabs.forEach(t=>t.addEventListener('click',()=>show(t.getAttribute('aria-controls'))));
+const startTab=['board','chat','test'].includes(location.hash.slice(1))?location.hash.slice(1):'board';
+show(startTab);
+addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(['board','chat','test'].includes(h))show(h)});
+
+/* ---------- data ---------- */
+const HOUSES={
+ Gryffindor:{c:'#ae0001',cols:['#ae0001','#eeba30'],txt:'Scarlet & gold · Lion · Founder Godric Gryffindor · Bravery, daring, nerve'},
+ Slytherin:{c:'#1a6b3c',cols:['#1a6b3c','#aaaaaa'],txt:'Green & silver · Serpent · Founder Salazar Slytherin · Ambition, cunning'},
+ Ravenclaw:{c:'#2a4d9b',cols:['#222f5b','#946b2d'],txt:'Blue & bronze · Eagle · Founder Rowena Ravenclaw · Wit, wisdom, learning'},
+ Hufflepuff:{c:'#b38a00',cols:['#f0c75e','#372e29'],txt:'Yellow & black · Badger · Founder Helga Hufflepuff · Loyalty, patience, hard work'}
+};
+const CHARS=[
+ ['Harry Potter','Gryffindor','The Boy Who Lived. Gryffindor Seeker.','Wand: holly, phoenix feather · Patronus: stag'],
+ ['Hermione Granger','Gryffindor','Brightest witch of her age, Muggle-born.','Patronus: otter · Cat: Crookshanks'],
+ ['Ron Weasley','Gryffindor','Harry\'s loyal best friend, Keeper.','Patronus: Jack Russell terrier'],
+ ['Albus Dumbledore','Gryffindor','Headmaster of Hogwarts.','Master of the Elder Wand · Phoenix: Fawkes'],
+ ['Minerva McGonagall','Gryffindor','Transfiguration professor, Deputy Head.','Animagus: tabby cat'],
+ ['Rubeus Hagrid','Gryffindor','Keeper of Keys and Grounds, half-giant.','Loves dragons — and Fang the boarhound'],
+ ['Sirius Black','Gryffindor','Harry\'s godfather, wrongly sent to Azkaban.','Animagus: black dog "Padfoot"'],
+ ['Neville Longbottom','Gryffindor','Herbology star who found his courage.','Killed Nagini with Gryffindor\'s sword'],
+ ['Severus Snape','Slytherin','Potions master, the Half-Blood Prince.','Patronus: doe — "Always."'],
+ ['Lord Voldemort','Slytherin','Tom Marvolo Riddle, the Dark Lord.','Split his soul into Horcruxes'],
+ ['Draco Malfoy','Slytherin','Harry\'s school rival, Slytherin Seeker.','Wand: hawthorn, unicorn hair'],
+ ['Luna Lovegood','Ravenclaw','Dreamy, fearless, reads The Quibbler.','Patronus: hare · Can see Thestrals'],
+ ['Cedric Diggory','Hufflepuff','Hogwarts champion in the Triwizard Tournament.','Hufflepuff Seeker and prefect']
+];
+/* sample meetings — dates as local Y,M(1-12),D,h,m */
+const MEETS=[
+ [2026,12,19,19,0,'Yule Ball night','Costume party + Butterbeer. Dress robes encouraged.','Great Hall Café, 2F','#ffe98a','#c62828'],
+ [2027,1,9,15,0,'Book club','Philosopher\'s Stone, chapters 1–6.','City library room B','#bdf0d0','#1565c0'],
+ [2027,1,23,18,30,'Movie night','Chamber of Secrets, extended cut.','Room of Requirement (host TBA)','#c9dcff','#2e7d32'],
+ [2027,2,6,14,0,'House Cup trivia','Team quiz by house. Points to the winners!','Great Hall Café, 2F','#ffc8d2','#f9a825'],
+ [2027,2,20,14,0,'Wand-making workshop','Craft your own wand from wood and resin.','Ollivanders corner, maker space','#ffe98a','#6a1b9a']
+].map(m=>({d:new Date(m[0],m[1]-1,m[2],m[3],m[4]),t:m[5],p:m[6],w:m[7],bg:m[8],pin:m[9]}));
+const fmtD=d=>d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
+const fmtT=d=>d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+
+/* ---------- board ---------- */
+const nextIdx=()=>MEETS.findIndex(m=>m.d>new Date());
+function drawNotes(){const n=nextIdx();
+ $('#notes').innerHTML=MEETS.map((m,i)=>`<article class="note${i===n?' next':''}" style="background:${m.bg};--pin:${m.pin};--r:${[-2,1.5,-1,2,-1.5][i%5]}deg">
+ <div class="d">${fmtD(m.d)}</div><div class="t">${m.t}</div><p>${m.p}</p><span class="tag">${fmtT(m.d)} · ${m.w}</span>${i===n?'<div class="tag" style="background:#c62828;color:#fff">NEXT UP</div>':''}</article>`).join('')}
+function tick(){const n=nextIdx();
+ if(n<0){$('#nextTitle').textContent='No meetings scheduled';$('#nextInfo').textContent='Add the next one to the board!';$('#countdown').innerHTML='';return}
+ const m=MEETS[n];$('#nextTitle').textContent='Next: '+m.t;
+ $('#nextInfo').textContent=`${fmtD(m.d)}, ${fmtT(m.d)} — ${m.w}. ${m.p}`;
+ let s=Math.max(0,Math.floor((m.d-new Date())/1000));const parts=[[Math.floor(s/86400),'days'],[Math.floor(s%86400/3600),'hours'],[Math.floor(s%3600/60),'min']];
+ $('#countdown').innerHTML=parts.map(p=>`<div><b>${p[0]}</b><small>${p[1]}</small></div>`).join('')}
+drawNotes();tick();setInterval(()=>{tick()},30000);
+
+$('#houses').innerHTML=Object.entries(HOUSES).map(([k,h])=>`<div class="house" style="--c:${h.c}"><h3>${k}</h3><p>${h.cols.map(c=>`<i class="sw" style="background:${c}"></i>`).join('')} ${h.txt}</p></div>`).join('');
+let filt='All';
+function drawChars(){
+ $('#filters').innerHTML=['All',...Object.keys(HOUSES)].map(h=>`<button data-h="${h}" aria-pressed="${h===filt}">${h}</button>`).join('');
+ $('#chars').innerHTML=CHARS.filter(c=>filt==='All'||c[1]===filt).map(c=>{const col=HOUSES[c[1]].c;const ini=c[0].split(' ').map(w=>w[0]).join('').slice(0,2);
+  return `<article class="ch" style="--c:${col}"><div class="av">${ini}</div><div><h3>${c[0]}</h3><div class="h">${c[1]}</div><p>${c[2]}</p><p class="f">${c[3]}</p></div></article>`}).join('')}
+$('#filters').addEventListener('click',e=>{const b=e.target.closest('button');if(b){filt=b.dataset.h;drawChars()}});
+drawChars();
+
+/* ---------- logo ---------- */
+const LOGO=`<defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a0a0a"/><stop offset="1" stop-color="#3b0606"/></linearGradient></defs>
+<circle cx="60" cy="60" r="56" fill="url(#g1)" stroke="#d4a72c" stroke-width="5"/><circle cx="60" cy="60" r="46" fill="none" stroke="#d4a72c" stroke-width="1.5" stroke-dasharray="3 4"/>
+<path d="M64 18 L46 56 H60 L50 92 L76 48 H62 L72 18 Z" fill="#f2c14e"/>
+<text x="60" y="80" text-anchor="middle" font-family="Cinzel,serif" font-weight="800" font-size="22" fill="#fff" stroke="#3b0606" stroke-width="3" paint-order="stroke">HPFT</text>`;
+$('#logoA').innerHTML=LOGO;
+
+/* ---------- HPFT ---------- */
+const PASS_MAX_WRONG=2;
+const Q=[
+ // Part 1 — easy
+ [1,'What is the name of Harry\'s snowy owl?',['Hedwig','Errol','Pigwidgeon','Hermes'],0],
+ [1,'Which Hogwarts house is Harry sorted into?',['Slytherin','Ravenclaw','Gryffindor','Hufflepuff'],2],
+ [1,'What position does Harry play on his Quidditch team?',['Keeper','Seeker','Beater','Chaser'],1],
+ [1,'From which platform at King\'s Cross does the Hogwarts Express leave?',['Platform 7½','Platform 9¾','Platform 10¼','Platform 3¾'],1],
+ [1,'Who is the headmaster of Hogwarts in Harry\'s first year?',['Severus Snape','Minerva McGonagall','Albus Dumbledore','Cornelius Fudge'],2],
+ // Part 2 — medium
+ [2,'What is the core of Harry\'s wand?',['Unicorn hair','Dragon heartstring','Phoenix feather','Veela hair'],2],
+ [2,'What form does Hermione\'s Patronus take?',['Cat','Otter','Hare','Swan'],1],
+ [2,'Who is revealed to be the "Half-Blood Prince"?',['Tom Riddle','Severus Snape','Remus Lupin','Horace Slughorn'],1],
+ [2,'What is the name of the Weasley family home?',['The Burrow','Shell Cottage','Grimmauld Place','The Leaky Cauldron'],0],
+ [2,'What is the name of the house-elf who serves the Black family?',['Dobby','Winky','Kreacher','Hokey'],2],
+ // Part 3 — hard
+ [3,'Which of these was NOT one of Voldemort\'s Horcruxes?',['Tom Riddle\'s diary','Helga Hufflepuff\'s cup','Rowena Ravenclaw\'s diadem','Godric Gryffindor\'s sword'],3],
+ [3,'What is Dumbledore\'s full name?',['Albus Brian Percival Wulfric Dumbledore','Albus Percival Wulfric Brian Dumbledore','Albus Wulfric Percival Brian Dumbledore','Albus Percival Brian Wulfric Dumbledore'],1],
+ [3,'What is the incantation that conjures the Dark Mark?',['Morsmordre','Avada Kedavra','Crucio','Serpensortia'],0],
+ [3,'How many Knuts make one Sickle?',['17','29','12','493'],1],
+ [3,'In which Gringotts vault was the Philosopher\'s Stone kept before it went to Hogwarts?',['Vault 687','Vault 711','Vault 713','Vault 394'],2]
+];
+const PART={1:['Part 1 · Easy','#18794a'],2:['Part 2 · Medium','#b38a00'],3:['Part 3 · Hard','#b3202a']};
+let exam=null;
+const nameIn=$('#fullName');
+nameIn.value=store.get('hp.fullName','');
+const okName=()=>{$('#startBtn').disabled=nameIn.value.trim().length<2};okName();
+nameIn.addEventListener('input',okName);
+$('#startForm').addEventListener('submit',e=>{e.preventDefault();const nm=nameIn.value.trim();if(nm.length<2)return;store.set('hp.fullName',nm);
+ exam={name:nm,i:0,ans:Array(Q.length).fill(null),order:Q.map(q=>{const o=q[2].map((_,k)=>k);for(let k=o.length-1;k>0;k--){const j=Math.floor(Math.random()*(k+1));[o[k],o[j]]=[o[j],o[k]]}return o})};
+ $('#testStart').hidden=true;$('#testDone').hidden=true;$('#testRun').hidden=false;drawQ()});
+function drawQ(){const q=Q[exam.i],p=PART[q[0]];
+ const done=n=>exam.ans.filter((a,k)=>a!==null&&Q[k][0]===n).length;
+ $('#testRun').innerHTML=`<div class="parts">${[1,2,3].map(n=>`<div class="part" style="--c:${PART[n][1]}">${PART[n][0]}<div class="bar"><i style="width:${done(n)*20}%"></i></div></div>`).join('')}</div>
+ <div class="q" style="--c:${p[1]}"><div class="lvl">${p[0]} — Question ${exam.i+1} of ${Q.length}</div><h3>${q[1]}</h3>
+ <div class="opts" role="radiogroup" aria-label="Answer choices">${exam.order[exam.i].map((k,pos)=>`<button class="opt" role="radio" data-k="${k}" aria-checked="${exam.ans[exam.i]===k}"><b>${'ABCD'[pos]}</b><span>${q[2][k]}</span></button>`).join('')}</div>
+ <div class="qnav"><button class="btn ghost" id="prevQ" ${exam.i===0?'disabled':''}>Back</button>
+ <button class="btn" id="nextQ" ${exam.ans[exam.i]===null?'disabled':''}>${exam.i===Q.length-1?'Submit test':'Next'}</button></div></div>`}
+$('#testRun').addEventListener('click',e=>{if(!exam)return;
+ const o=e.target.closest('.opt');if(o){exam.ans[exam.i]=+o.dataset.k;drawQ();$('#nextQ').focus();return}
+ if(e.target.closest('#prevQ')){exam.i--;drawQ();return}
+ if(e.target.closest('#nextQ')){if(exam.ans[exam.i]===null)return;if(exam.i<Q.length-1){exam.i++;drawQ()}else finish()}});
+addEventListener('keydown',e=>{if(!exam||$('#testRun').hidden||$('#test').hidden)return;const n='1234abcdABCD'.indexOf(e.key);if(n<0||e.target.tagName==='INPUT')return;
+ const pos=n%4;exam.ans[exam.i]=exam.order[exam.i][pos];drawQ()});
+function finish(){
+ const right=exam.ans.filter((a,k)=>a===Q[k][3]).length,wrong=Q.length-right,pass=wrong<=PASS_MAX_WRONG,pts=Math.round(right/Q.length*100);
+ const today=new Date().toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
+ const sc=pass?'#1d8a3f':'#c4161c';
+ $('#testRun').hidden=true;$('#testDone').hidden=false;
+ $('#testDone').innerHTML=`<div class="cert" id="cert">
+  <svg width="96" height="96" viewBox="0 0 120 120" aria-label="HPFT logo">${LOGO}</svg>
+  <div class="k">Harry Potter Fan Test</div><div class="sub">Certificate of Examination · HPFT</div>
+  <div class="sub" style="margin-top:16px">This certifies that</div>
+  <div class="nm">${esc(exam.name)}</div>
+  <div class="sub">has completed all three parts of the Harry Potter Fan Test</div>
+  <div class="meta"><span>Score: ${right} / ${Q.length} (${pts} pts)</span><span>Wrong answers: ${wrong}</span><span>${today}</span></div>
+  <div class="stamp" id="stamp" style="--sc:${sc}">${pass?'PASSED':'FAILED'}</div>
+ </div>
+ <p class="verdict" id="verdict" style="--vc:${sc}">${pass
+  ?'Congratulations! You have passed the Harry Potter Fan Test (HPFT) and are now confirmed as an official member of the Harry Potter Fan Club.'
+  :'Unfortunately, you did not pass the Harry Potter Fan Test (HPFT) and therefore cannot become an official member of the Harry Potter Fan Club.'}</p>
+ <details class="review"><summary>Review your answers</summary><ol>${Q.map((q,k)=>{const a=exam.ans[k],ok=a===q[3];
+  return `<li>${q[1]}<br>${ok?`<span class="ok">✓ ${q[2][a]}</span>`:`<span class="no">✗ ${q[2][a]}</span> — correct: <b>${q[2][q[3]]}</b>`}</li>`}).join('')}</ol></details>
+ <div class="center"><button class="btn ghost" id="retake">${pass?'Take it again':'Try again'}</button>${pass?'<button class="btn" id="toBoard">See the members board</button>':''}</div>`;
+ requestAnimationFrame(()=>{$('#stamp').classList.add('go');$('#cert').classList.add('go');$('#verdict').classList.add('go')});
+ $('#testDone').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'});
+ if(pass)addMember(exam.name,right);
+ exam=null}
+$('#testDone').addEventListener('click',e=>{
+ if(e.target.closest('#retake')){$('#testDone').hidden=true;$('#testStart').hidden=false;nameIn.focus()}
+ if(e.target.closest('#toBoard')){show('board');$('#members').scrollIntoView({block:'center'})}});
+
+/* ---------- chat + members (shared db, with local fallback) ---------- */
+const hs=$('#house');hs.innerHTML=Object.keys(HOUSES).map(h=>`<option>${h}</option>`).join('');
+$('#nick').value=store.get('hp.nick','');hs.value=store.get('hp.house','Gryffindor');
+$('#nick').addEventListener('change',()=>store.set('hp.nick',$('#nick').value.trim()));
+hs.addEventListener('change',()=>store.set('hp.house',hs.value));
+let db=null,canWrite=true,local=false,myId=store.get('hp.cid',null);
+if(!myId){myId=Math.random().toString(36).slice(2,10);store.set('hp.cid',myId)}
+const status=t=>{$('#chatStatus').textContent=t};
+let msgs=[];
+function scrollMsgs(){const b=$('#msgs');b.scrollTop=b.scrollHeight}
+function drawMsgs(){const box=$('#msgs');
+ if(!msgs.length){box.innerHTML='<p class="empty">No messages yet. Be the first to say hello!</p>';return}
+ const near=box.scrollHeight-box.scrollTop-box.clientHeight<80;
+ box.innerHTML=msgs.map(m=>{const c=(HOUSES[m.house]||{c:'#777'}).c;const d=new Date(m.ts||0);
+  return `<div class="msg${m.cid===myId?' me':''}" style="--c:${c}"><div class="who">${esc(m.name||'Anonymous')} <span style="font-weight:600">· ${esc(m.house||'')}</span><span class="when">${esc(d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</span></div><div class="txt">${esc(m.text||'')}</div></div>`}).join('');
+ if(near||msgs[msgs.length-1]?.cid===myId)scrollMsgs()}
+function goLocal(why){local=true;msgs=store.get('hp.localChat',[]);drawMsgs();status(why+' Messages you send are kept on this device only.');
+ drawMembers(store.get('hp.localMembers',[]))}
+function drawMembers(list){const el=$('#members');
+ el.innerHTML=list.length?list.map(m=>`<span title="${esc(m.score)}/15">${esc(m.name)}</span>`).join(''):'<span style="border-color:var(--soft);color:var(--soft)">No members yet — pass the HPFT to be first!</span>'}
+async function addMember(name,score){const rec={name:String(name).slice(0,40),score,ts:Date.now()};
+ if(db&&!local){try{await db.collection('members').doc(myId+'-'+Date.now()).set(rec);return}catch(e){}}
+ const l=store.get('hp.localMembers',[]);l.push(rec);store.set('hp.localMembers',l);drawMembers(l)}
+$('#sendForm').addEventListener('submit',async e=>{e.preventDefault();const text=$('#msgIn').value.trim();if(!text)return;
+ const name=$('#nick').value.trim()||'Anonymous';store.set('hp.nick',name==='Anonymous'?'':name);
+ const m={name:name.slice(0,30),house:hs.value,text:text.slice(0,500),ts:Date.now(),cid:myId};
+ $('#msgIn').value='';
+ if(local||!db){msgs.push(m);store.set('hp.localChat',msgs.slice(-200));drawMsgs();scrollMsgs();return}
+ if(!canWrite){status('You can read the chat, but your access level does not allow posting.');return}
+ $('#sendBtn').disabled=true;
+ try{await db.collection('chat').doc().set(m)}
+ catch(err){if(err&&err.code==='invalid_argument'){canWrite=false;$('#msgIn').disabled=true;$('#sendBtn').disabled=true;status('You can read the chat, but your access level does not allow posting. Ask the owner to make you a Contributor.');return}
+  if(err&&err.code==='quota_exceeded'){status('The chat is full. Ask the owner to clear old messages.')}else status('Could not send — please try again.');$('#msgIn').value=text}
+ $('#sendBtn').disabled=false});
+(async()=>{
+ const timer=setTimeout(()=>{if(!db)goLocal('Shared chat is not reachable right now.')},12000);
+ for(let k=0;k<20&&!(window.claude&&window.claude.use);k++)await new Promise(r=>setTimeout(r,250));
+ try{db=window.claude&&window.claude.use?await window.claude.use('db'):null}catch(e){db=null}
+ if(local)return;clearTimeout(timer);
+ if(!db){goLocal('Shared chat is not available in this view.');return}
+ let loaded=false;const t2=setTimeout(()=>{if(!loaded)status('Still connecting — messages may be out of date.')},10000);
+ db.collection('chat').orderBy('ts','desc').limit(150).onSnapshot(s=>{
+  msgs=s.docs.map(d=>d.data()).reverse();drawMsgs();
+  if(!s.metadata.fromCache){loaded=true;clearTimeout(t2);status('Live · '+msgs.length+' recent messages')}
+ },err=>{clearTimeout(t2);status('The chat connection was lost. Reload the page to reconnect.')});
+ db.collection('members').orderBy('ts','asc').limit(500).onSnapshot(s=>drawMembers(s.docs.map(d=>d.data())),()=>drawMembers([]));
+})();
+}
+</script>
+</body>
+</html>
