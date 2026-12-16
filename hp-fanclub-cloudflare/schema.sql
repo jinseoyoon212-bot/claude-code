@@ -1,0 +1,21 @@
+-- Harry Potter fan club — D1 schema (safe to run more than once)
+CREATE TABLE IF NOT EXISTS meetings(
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, day TEXT NOT NULL, hhmm TEXT NOT NULL,
+  place TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT 'Yellow');
+CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cast_roles(char_id TEXT PRIMARY KEY, member TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS accounts(char_id TEXT PRIMARY KEY, member TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS chat(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, char_id TEXT NOT NULL, name TEXT NOT NULL, real_name TEXT NOT NULL,
+  house TEXT NOT NULL, body TEXT NOT NULL, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(th TEXT PRIMARY KEY, kind TEXT NOT NULL, char_id TEXT, member TEXT, exp INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS throttle(k TEXT PRIMARY KEY, n INTEGER NOT NULL, ts INTEGER NOT NULL);
+
+-- Sample starting content (edit it on the site afterwards)
+INSERT OR IGNORE INTO meetings VALUES('m1','Yule Ball night','2026-12-19','19:00','Great Hall Café, 2F','Costume party + Butterbeer. Dress robes encouraged.','Yellow');
+INSERT OR IGNORE INTO meetings VALUES('m2','Book club','2027-01-09','15:00','City library room B','Philosopher''s Stone, chapters 1–6.','Mint');
+INSERT OR IGNORE INTO meetings VALUES('m3','Movie night','2027-01-23','18:30','Room of Requirement (host TBA)','Chamber of Secrets, extended cut.','Blue');
+INSERT OR IGNORE INTO meetings VALUES('m4','House Cup trivia','2027-02-06','14:00','Great Hall Café, 2F','Team quiz by house. Points to the winners!','Pink');
+INSERT OR IGNORE INTO meetings VALUES('m5','Wand-making workshop','2027-02-20','14:00','Ollivanders corner, maker space','Craft your own wand from wood and resin.','Lilac');
+INSERT OR IGNORE INTO kv VALUES('rules','["New members take the HPFT — 13 of 15 to join.","Spoilers for the new series go in a spoiler thread.","House pride yes, house wars no.","Bring snacks (Chocolate Frogs count)."]');

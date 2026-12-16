@@ -1,0 +1,138 @@
+// All API routes live here: /api/*   (Cloudflare Pages Functions + D1)
+const CHARS={'harry-potter':['Harry Potter','Gryffindor'],'hermione-granger':['Hermione Granger','Gryffindor'],'ron-weasley':['Ron Weasley','Gryffindor'],
+'albus-dumbledore':['Albus Dumbledore','Gryffindor'],'minerva-mcgonagall':['Minerva McGonagall','Gryffindor'],'rubeus-hagrid':['Rubeus Hagrid','Gryffindor'],
+'sirius-black':['Sirius Black','Gryffindor'],'neville-longbottom':['Neville Longbottom','Gryffindor'],'severus-snape':['Severus Snape','Slytherin'],
+'lord-voldemort':['Lord Voldemort','Slytherin'],'draco-malfoy':['Draco Malfoy','Slytherin'],'luna-lovegood':['Luna Lovegood','Ravenclaw'],'cedric-diggory':['Cedric Diggory','Hufflepuff']};
+// HPFT answer key (index of the correct option in the ORIGINAL option order). Kept on the server only.
+const KEY=[0,2,1,1,2,2,1,1,0,2,3,1,0,1,2], PASS_MAX_WRONG=2;
+const COLORS=['Yellow','Mint','Blue','Pink','Lilac'];
+const MEMBER_TTL=30*864e5, ADMIN_TTL=12*36e5, WINDOW=6e5, MAX_FAILS=5;
+
+const enc=new TextEncoder();
+const J=(o,s=200)=>new Response(JSON.stringify(o),{status:s,headers:{'content-type':'application/json','cache-control':'no-store'}});
+const fail=(s,error,code)=>J({error,code},s);
+const norm=t=>String(t||'').normalize('NFC').replace(/\s+/g,'').toLowerCase();
+const b64=u=>btoa(String.fromCharCode(...u));
+const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const hex=u=>[...u].map(x=>x.toString(16).padStart(2,'0')).join('');
+const sha=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(s)));
+const eq=(a,b)=>{if(a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a[i]^b[i];return d===0};
+async function pbkdf2(pw,salt){const k=await crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:100000,hash:'SHA-256'},k,256))}
+const readBody=async req=>{try{const t=await req.text();if(t.length>20000)return null;return JSON.parse(t)}catch{return null}};
+
+async function throttled(env,key){const r=await env.DB.prepare('SELECT n,ts FROM throttle WHERE k=?').bind(key).first();return !!r&&r.n>=MAX_FAILS&&Date.now()-r.ts<WINDOW}
+async function noteFail(env,key){const now=Date.now(),r=await env.DB.prepare('SELECT n,ts FROM throttle WHERE k=?').bind(key).first();
+  if(!r||now-r.ts>=WINDOW)await env.DB.prepare('INSERT OR REPLACE INTO throttle(k,n,ts) VALUES(?,1,?)').bind(key,now).run();
+  else await env.DB.prepare('UPDATE throttle SET n=n+1 WHERE k=?').bind(key).run()}
+const clearFail=(env,key)=>env.DB.prepare('DELETE FROM throttle WHERE k=?').bind(key).run();
+
+async function newSession(env,kind,char,member,ttl){const t=hex(crypto.getRandomValues(new Uint8Array(32)));
+  await env.DB.prepare('INSERT INTO sessions(th,kind,char_id,member,exp) VALUES(?,?,?,?,?)').bind(hex(await sha(t)),kind,char,member,Date.now()+ttl).run();return t}
+async function memberOf(env,req){const t=req.headers.get('x-member');if(!t)return null;
+  const r=await env.DB.prepare("SELECT s.char_id,s.member FROM sessions s JOIN cast_roles c ON c.char_id=s.char_id AND c.member=s.member WHERE s.th=? AND s.kind='member' AND s.exp>?").bind(hex(await sha(t)),Date.now()).first();
+  return r?{char:r.char_id,name:r.member}:null}
+async function isAdmin(env,req){const t=req.headers.get('x-admin');if(!t)return false;
+  return !!await env.DB.prepare("SELECT 1 AS x FROM sessions WHERE th=? AND kind='admin' AND exp>?").bind(hex(await sha(t)),Date.now()).first()}
+const dropToken=async(env,t)=>{if(t)await env.DB.prepare('DELETE FROM sessions WHERE th=?').bind(hex(await sha(t))).run()};
+
+export async function onRequest({request:req,env,params}){
+  if(!env.DB)return fail(500,'The D1 database binding "DB" is missing. See README.');
+  const p='/'+[].concat(params.path||[]).join('/'),m=req.method;
+  try{
+    // ---------- public ----------
+    if(p==='/board'&&m==='GET'){
+      const [mt,kv,ct,ac,mb]=await env.DB.batch([
+        env.DB.prepare('SELECT id,title,day,hhmm,place,details,color FROM meetings ORDER BY day,hhmm'),
+        env.DB.prepare("SELECT v FROM kv WHERE k='rules'"),
+        env.DB.prepare('SELECT char_id,member FROM cast_roles'),
+        env.DB.prepare('SELECT char_id FROM accounts'),
+        env.DB.prepare('SELECT name,score,ts FROM members ORDER BY ts LIMIT 500')]);
+      let rules=[];try{rules=JSON.parse(kv.results[0]?.v||'[]')}catch{}
+      return J({meetings:mt.results.map(r=>({id:r.id,title:r.title,date:r.day,time:r.hhmm,place:r.place,desc:r.details,color:r.color})),rules,
+        cast:Object.fromEntries(ct.results.map(r=>[r.char_id,r.member])),claimed:ac.results.map(r=>r.char_id),members:mb.results})}
+
+    if(p==='/me'&&m==='GET')return J({member:await memberOf(env,req),admin:await isAdmin(env,req)});
+
+    if(p==='/exam'&&m==='POST'){
+      const b=await readBody(req),name=String(b?.name||'').trim().slice(0,40);
+      if(name.length<2||!Array.isArray(b?.answers)||b.answers.length!==KEY.length)return fail(400,'Invalid submission.');
+      const missed=[];let right=0;KEY.forEach((k,i)=>{if(b.answers[i]===k)right++;else missed.push(i)});
+      const pass=KEY.length-right<=PASS_MAX_WRONG;
+      if(pass)await env.DB.prepare('INSERT OR REPLACE INTO members(id,name,score,ts) VALUES(?,?,?,?)').bind('p-'+norm(name).slice(0,60),name,right,Date.now()).run();
+      return J({right,pass,missed,key:pass?KEY:null})}
+
+    // ---------- logins ----------
+    if(p==='/login'&&m==='POST'){
+      const b=await readBody(req)||{},ch=CHARS[b.char];if(!ch)return fail(400,'Choose your character.');
+      const key='m:'+b.char+':'+(req.headers.get('cf-connecting-ip')||'x');
+      if(await throttled(env,key))return fail(429,'Too many attempts. Try again in 10 minutes.');
+      const role=await env.DB.prepare('SELECT member FROM cast_roles WHERE char_id=?').bind(b.char).first();
+      if(!role)return fail(400,'That character has no member assigned yet. Ask the admin to assign it in Who\'s who.');
+      if(norm(b.name)!==norm(role.member)){await noteFail(env,key);return fail(401,`That real name doesn't match the member who plays ${ch[0]}.`)}
+      const pw=String(b.password||'');if(!pw||pw.length>64)return fail(400,'Enter your password.');
+      const acc=await env.DB.prepare('SELECT salt,hash FROM accounts WHERE char_id=?').bind(b.char).first();
+      if(!acc){
+        if(pw.length<4)return fail(400,'Choose a password of at least 4 characters.');
+        const salt=crypto.getRandomValues(new Uint8Array(16));
+        try{await env.DB.prepare('INSERT INTO accounts(char_id,member,salt,hash) VALUES(?,?,?,?)').bind(b.char,role.member,b64(salt),b64(await pbkdf2(pw,salt))).run()}
+        catch{return fail(409,'Someone just created this password. Try again.')}
+      }else if(!eq(await pbkdf2(pw,unb64(acc.salt)),unb64(acc.hash))){await noteFail(env,key);return fail(401,'Wrong password.')}
+      await clearFail(env,key);await env.DB.prepare('DELETE FROM sessions WHERE exp<?').bind(Date.now()).run();
+      return J({token:await newSession(env,'member',b.char,role.member,MEMBER_TTL),member:{char:b.char,name:role.member}})}
+
+    if(p==='/admin/login'&&m==='POST'){
+      if(!env.ADMIN_PASSWORD)return fail(500,'ADMIN_PASSWORD is not set on the server. See README.');
+      const b=await readBody(req)||{},key='a:'+(req.headers.get('cf-connecting-ip')||'x');
+      if(await throttled(env,key))return fail(429,'Too many attempts. Try again in 10 minutes.');
+      if(!eq(await sha(String(b.password||'')),await sha(env.ADMIN_PASSWORD))){await noteFail(env,key);return fail(401,'Wrong password.')}
+      await clearFail(env,key);return J({token:await newSession(env,'admin',null,null,ADMIN_TTL)})}
+
+    if(p==='/logout'&&m==='POST'){const b=await readBody(req)||{};
+      await dropToken(env,b.which==='admin'?req.headers.get('x-admin'):req.headers.get('x-member'));return J({ok:true})}
+
+    const me=await memberOf(env,req),admin=await isAdmin(env,req),signed=!!me||admin;
+    const need=(ok,msg)=>ok?null:fail(401,msg,'session');
+
+    // ---------- meetings & rules (any logged-in member, or admin) ----------
+    let mm;
+    if((mm=p.match(/^\/meetings\/([a-z0-9]{1,20})$/))){
+      const bad=need(signed,'Log in to edit the board.');if(bad)return bad;
+      if(m==='DELETE'){await env.DB.prepare('DELETE FROM meetings WHERE id=?').bind(mm[1]).run();return J({ok:true})}
+      if(m==='PUT'){const b=await readBody(req)||{},t=String(b.title||'').trim().slice(0,60),pl=String(b.place||'').trim().slice(0,80),d=String(b.desc||'').trim().slice(0,160);
+        if(!t||!/^\d{4}-\d{2}-\d{2}$/.test(b.date||'')||!/^\d{2}:\d{2}$/.test(b.time||'00:00'))return fail(400,'Title and a valid date are required.');
+        const cnt=await env.DB.prepare('SELECT COUNT(*) AS n FROM meetings').first();
+        const exists=await env.DB.prepare('SELECT 1 AS x FROM meetings WHERE id=?').bind(mm[1]).first();
+        if(!exists&&cnt.n>=300)return fail(400,'Too many meetings. Delete old ones first.');
+        await env.DB.prepare('INSERT OR REPLACE INTO meetings(id,title,day,hhmm,place,details,color) VALUES(?,?,?,?,?,?,?)')
+          .bind(mm[1],t,b.date,b.time||'00:00',pl,d,COLORS.includes(b.color)?b.color:'Yellow').run();return J({ok:true})}}
+    if(p==='/rules'&&m==='PUT'){const bad=need(signed,'Log in to edit the board.');if(bad)return bad;
+      const b=await readBody(req)||{};if(!Array.isArray(b.items))return fail(400,'Invalid rules.');
+      const items=b.items.map(x=>String(x).trim().slice(0,200)).filter(Boolean).slice(0,30);
+      await env.DB.prepare("INSERT OR REPLACE INTO kv(k,v) VALUES('rules',?)").bind(JSON.stringify(items)).run();return J({ok:true})}
+
+    // ---------- cast (admin only) ----------
+    if((mm=p.match(/^\/cast\/([a-z-]+)(\/reset)?$/))&&CHARS[mm[1]]){
+      if(!admin)return fail(admin===false&&signed?403:401,'Only the admin can do that. Use Admin login.','admin');
+      const id=mm[1],wipe=()=>env.DB.batch([env.DB.prepare('DELETE FROM accounts WHERE char_id=?').bind(id),env.DB.prepare("DELETE FROM sessions WHERE char_id=? AND kind='member'").bind(id)]);
+      if(mm[2]&&m==='POST'){await wipe();return J({ok:true})}
+      if(m==='DELETE'){await env.DB.prepare('DELETE FROM cast_roles WHERE char_id=?').bind(id).run();await wipe();return J({ok:true})}
+      if(m==='PUT'){const b=await readBody(req)||{},who=String(b.member||'').trim().slice(0,40);if(!who)return fail(400,'Enter a name.');
+        await env.DB.prepare('INSERT OR REPLACE INTO cast_roles(char_id,member) VALUES(?,?)').bind(id,who).run();await wipe();return J({ok:true})}}
+
+    // ---------- chat (logged-in members only) ----------
+    if(p==='/chat'){
+      if(!me)return fail(401,'Log in to join the chat.','session');
+      if(m==='GET'){const after=parseInt(new URL(req.url).searchParams.get('after')||'0',10)||0;
+        const rs=after>0?await env.DB.prepare('SELECT id,char_id,name,real_name,house,body,ts FROM chat WHERE id>? ORDER BY id LIMIT 200').bind(after).all()
+          :await env.DB.prepare('SELECT * FROM (SELECT id,char_id,name,real_name,house,body,ts FROM chat ORDER BY id DESC LIMIT 150) ORDER BY id').all();
+        return J({messages:rs.results.map(r=>({id:r.id,cid:r.char_id,name:r.name,real:r.real_name,house:r.house,text:r.body,ts:r.ts}))})}
+      if(m==='POST'){const b=await readBody(req)||{},text=String(b.text||'').trim().slice(0,500);if(!text)return fail(400,'Write a message first.');
+        const ch=CHARS[me.char];
+        const r=await env.DB.prepare('INSERT INTO chat(char_id,name,real_name,house,body,ts) VALUES(?,?,?,?,?,?)').bind(me.char,ch[0],me.name,ch[1],text,Date.now()).run();
+        const last=r.meta?.last_row_id;if(last)await env.DB.prepare('DELETE FROM chat WHERE id<=?').bind(last-2000).run();
+        return J({ok:true})}}
+
+    return fail(404,'Not found.');
+  }catch(e){return fail(500,'Server error. Please try again.')}
+}
