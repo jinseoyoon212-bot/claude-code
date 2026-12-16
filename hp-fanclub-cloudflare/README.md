@@ -34,7 +34,7 @@ npx wrangler pages project create hp-fanclub --production-branch main
 npx wrangler pages secret put ADMIN_PASSWORD --project-name hp-fanclub
 
 # 6) 배포
-npx wrangler pages deploy public --project-name hp-fanclub
+npx wrangler pages deploy public --project-name hp-fanclub --branch main
 ```
 
 끝나면 `https://hp-fanclub.pages.dev` 주소가 나와요.
