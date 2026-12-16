@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Harry Potter fan club board</title>
-<meta name="claude:search" content="A Harry Potter fan club dashboard drawn as a whiteboard with marker handwriting, sticky notes for upcoming meetings, character cards filterable by Hogwarts house, and a list of official members. It has a shared chat room for members and an HPFT (Harry Potter Fan Test) tab: a 15-question English quiz in easy, medium and hard parts that ends with a certificate stamped PASSED or FAILED. Like a club noticeboard, trivia quiz and member chat in one.">
+<meta name="claude:search" content="A Harry Potter fan club dashboard drawn as a whiteboard with marker handwriting: editable sticky-note meetings with a countdown, editable club rules, and character cards by Hogwarts house showing which club member plays each character. Members log in to a shared chat room by picking their character, real name and password. An HPFT (Harry Potter Fan Test) tab gives a 15-question English quiz ending in a certificate stamped PASSED or FAILED.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Permanent+Marker&family=Caveat:wght@500;700&family=Cinzel:wght@600;800&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -138,6 +138,39 @@ label{display:block;font-weight:800;font-size:14px;margin:12px 0 4px}
 .review li{margin:6px 0}
 .ok{color:var(--green);font-weight:800}.no{color:var(--red);font-weight:800}
 .center{text-align:center;margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+/* editing + login */
+.editbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:-6px 0 18px;padding-bottom:12px;border-bottom:2px dashed var(--line)}
+.editbar p{margin:0;font-size:14px;color:var(--soft)}
+.toggle{min-height:44px;padding:6px 16px;border-radius:12px;border:2px solid var(--red);background:transparent;color:var(--red);font-weight:800}
+.toggle[aria-pressed=true]{background:var(--red);color:#fff}
+.mini{min-height:36px;padding:2px 12px;border-radius:8px;border:2px solid currentColor;background:transparent;color:inherit;font-weight:800;font-size:14px}
+.note .acts{display:flex;gap:6px;margin-top:10px}
+.note .mini{color:var(--noteink);min-height:44px}
+.addnote{min-height:150px;border:3px dashed var(--soft);border-radius:6px;background:transparent;color:var(--soft);font-family:"Permanent Marker";font-size:22px}
+.edit-only{display:none}
+body.editing .edit-only{display:revert}
+.cast{margin-top:8px;padding:6px 10px;border-radius:8px;background:color-mix(in srgb,var(--c) 12%,transparent);font-size:14px}
+.cast b{font-size:16px}
+.cast.none{background:transparent;border:1px dashed var(--soft);color:var(--soft)}
+.ch .mini{margin-top:8px;color:var(--c);min-height:44px}
+.rules-row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:22px}
+dialog{border:3px solid var(--ink);border-radius:16px;background:var(--board);color:var(--ink);padding:22px;width:min(520px,calc(100vw - 24px))}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog h3{font-size:26px;margin-bottom:6px}
+dialog input,dialog select,dialog textarea,.login input,.login select{width:100%;min-height:48px;border:2px solid var(--ink);border-radius:12px;padding:8px 12px;background:var(--board);color:var(--ink);font:inherit;font-size:16px}
+dialog textarea{min-height:180px;resize:vertical}
+.drow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.dbtns{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;margin-top:18px}
+.dbtns .danger{margin-right:auto;border-color:var(--red);color:var(--red);background:transparent}
+.err{color:var(--red);font-weight:700;font-size:14px;min-height:20px;margin:8px 0 0}
+.hint{font-size:13px;color:var(--soft);margin:6px 0 0}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--board);padding:10px 12px 10px 18px;border-radius:12px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 20px rgba(0,0,0,.3);z-index:9}
+.toast button{min-height:40px;border:2px solid var(--board);background:transparent;color:var(--board);border-radius:8px;font-weight:800;padding:0 12px}
+.login{max-width:460px;margin:10px auto;border:3px solid var(--ink);border-radius:18px;padding:24px;background:var(--board);box-shadow:6px 6px 0 var(--ink)}
+.login h2{font-size:30px;color:var(--blue)}
+.login .btn{width:100%;margin-top:16px}
+.me-card{border:2px solid var(--c);border-radius:14px;padding:14px;background:color-mix(in srgb,var(--c) 10%,transparent)}
+.me-card b{font-family:Caveat;font-size:28px;display:block;line-height:1.1}
 </style>
 </head>
 <body>
@@ -154,6 +187,8 @@ label{display:block;font-weight:800;font-size:14px;margin:12px 0 4px}
   <main class="board">
     <!-- BOARD -->
     <section id="board" class="view" role="tabpanel" aria-labelledby="t-board">
+      <div class="editbar"><p id="editNote">Turn on edit mode to change meetings, club rules and who plays which character.</p>
+        <button class="toggle" id="editToggle" aria-pressed="false">Edit board</button></div>
       <div class="hero">
         <div>
           <h2 id="nextTitle">Next meeting</h2>
@@ -165,23 +200,17 @@ label{display:block;font-weight:800;font-size:14px;margin:12px 0 4px}
       <div class="grid">
         <div class="sec">
           <h2><u>Meetings</u> <svg class="arrow" viewBox="0 0 90 40" aria-hidden="true"><path d="M4 30 C30 6 56 6 80 22 M68 14 l13 8 -14 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></h2>
-          <div class="notes" id="notes"></div>
-          <p class="sample">Sample schedule — change dates and places to your club's own.</p>
+          <div class="notes" id="notes"><p class="sample">Loading meetings…</p></div>
         </div>
         <div class="sec">
           <h2 style="color:var(--gold)"><u>The four houses</u></h2>
           <div class="houses" id="houses"></div>
-          <h2 style="margin-top:22px;color:var(--blue)"><u>Club rules</u></h2>
-          <ol class="rules marker">
-            <li>New members take the <b>HPFT</b> — 13 of 15 to join.</li>
-            <li>Spoilers for the new series go in a spoiler thread.</li>
-            <li>House pride yes, house wars no.</li>
-            <li>Bring snacks (Chocolate Frogs count).</li>
-          </ol>
+          <div class="rules-row"><h2 style="color:var(--blue)"><u>Club rules</u></h2><button class="mini edit-only" id="editRules" style="color:var(--blue)">Edit rules</button></div>
+          <ol class="rules marker" id="rules"><li>Loading…</li></ol>
         </div>
 
         <div class="sec full">
-          <h2 style="color:var(--red)"><u>Who's who</u></h2>
+          <h2 style="color:var(--red)"><u>Who's who</u> <span class="marker" style="font-size:20px;color:var(--soft)">— and who plays them in our club</span></h2>
           <div class="filters" id="filters"></div>
           <div class="chars" id="chars"></div>
         </div>
@@ -195,7 +224,23 @@ label{display:block;font-weight:800;font-size:14px;margin:12px 0 4px}
 
     <!-- CHAT -->
     <section id="chat" class="view" role="tabpanel" aria-labelledby="t-chat" hidden>
-      <div class="chat">
+      <form class="login" id="loginForm" autocomplete="off">
+        <h2>Enter the common room</h2>
+        <p class="hint" style="font-size:15px">Pick the character you play, then your real name and password.</p>
+        <label for="lgChar">Your character</label>
+        <select id="lgChar"></select>
+        <label for="lgName">Real name</label>
+        <input id="lgName" maxlength="40" placeholder="As written on Who's who">
+        <label for="lgPw">Password</label>
+        <input id="lgPw" type="password" maxlength="64" autocomplete="current-password">
+        <div id="pw2Wrap" hidden><label for="lgPw2">Confirm new password</label>
+        <input id="lgPw2" type="password" maxlength="64" autocomplete="new-password"></div>
+        <p class="hint" id="lgHint"></p>
+        <p class="err" id="lgErr" role="alert"></p>
+        <button class="btn" id="lgBtn">Log in</button>
+        <p class="hint">Forgot your password? Ask an editor to reset it from Who's who. Passwords are saved scrambled (salted hash), but this is a club door, not a bank vault — don't reuse a password from anywhere else.</p>
+      </form>
+      <div class="chat" id="room" hidden>
         <div>
           <h2 class="sec" style="font-size:clamp(26px,3.4vw,34px);margin-bottom:12px;color:var(--blue)">Common room chat</h2>
           <div class="msgs" id="msgs" aria-live="polite"><p class="empty">Connecting to the common room…</p></div>
@@ -206,12 +251,10 @@ label{display:block;font-weight:800;font-size:14px;margin:12px 0 4px}
           <p class="status" id="chatStatus"></p>
         </div>
         <aside class="side">
-          <h2 style="font-size:24px">Your badge</h2>
-          <label for="nick">Display name</label>
-          <input id="nick" maxlength="30" placeholder="e.g. Luna fan">
-          <label for="house">House</label>
-          <select id="house"></select>
-          <p class="status">Everyone with access to this page sees the chat. Your name and house are remembered on this device.</p>
+          <h2 style="font-size:24px;margin-bottom:10px">Logged in as</h2>
+          <div class="me-card" id="meCard"></div>
+          <button class="btn ghost" id="logout" style="width:100%;margin-top:12px">Log out</button>
+          <p class="status">Everyone logged in to the common room sees these messages.</p>
         </aside>
       </div>
     </section>
@@ -237,6 +280,8 @@ label{display:block;font-weight:800;font-size:14px;margin:12px 0 4px}
       <div id="testDone" hidden></div>
     </section>
   </main>
+  <dialog id="dlg"><form id="dlgForm" novalidate></form></dialog>
+  <div class="toast" id="toast" hidden><span id="toastTxt"></span><button id="toastUndo">Undo</button></div>
   <div class="tray" aria-hidden="true"><i style="background:#b3202a"></i><i style="background:#1f4fbf"></i><i style="background:#18794a"></i></div>
 </div>
 
@@ -277,38 +322,103 @@ const CHARS=[
  ['Luna Lovegood','Ravenclaw','Dreamy, fearless, reads The Quibbler.','Patronus: hare · Can see Thestrals'],
  ['Cedric Diggory','Hufflepuff','Hogwarts champion in the Triwizard Tournament.','Hufflepuff Seeker and prefect']
 ];
-/* sample meetings — dates as local Y,M(1-12),D,h,m */
-const MEETS=[
- [2026,12,19,19,0,'Yule Ball night','Costume party + Butterbeer. Dress robes encouraged.','Great Hall Café, 2F','#ffe98a','#c62828'],
- [2027,1,9,15,0,'Book club','Philosopher\'s Stone, chapters 1–6.','City library room B','#bdf0d0','#1565c0'],
- [2027,1,23,18,30,'Movie night','Chamber of Secrets, extended cut.','Room of Requirement (host TBA)','#c9dcff','#2e7d32'],
- [2027,2,6,14,0,'House Cup trivia','Team quiz by house. Points to the winners!','Great Hall Café, 2F','#ffc8d2','#f9a825'],
- [2027,2,20,14,0,'Wand-making workshop','Craft your own wand from wood and resin.','Ollivanders corner, maker space','#ffe98a','#6a1b9a']
-].map(m=>({d:new Date(m[0],m[1]-1,m[2],m[3],m[4]),t:m[5],p:m[6],w:m[7],bg:m[8],pin:m[9]}));
+/* ---------- shared state (filled from the store) ---------- */
+const NOTE_COLORS={Yellow:['#ffe98a','#c62828'],Mint:['#bdf0d0','#1565c0'],Blue:['#c9dcff','#2e7d32'],Pink:['#ffc8d2','#f9a825'],Lilac:['#e3d4ff','#6a1b9a']};
+const cid=n=>n.toLowerCase().replace(/[^a-z]+/g,'-').replace(/^-|-$/g,'');
+const CHAR_BY_ID=Object.fromEntries(CHARS.map(c=>[cid(c[0]),c]));
+let meetings=[],rules=[],rulesFresh=false,castMap={},editing=false,canWrite=true,canAdmin=true;
+const toDate=m=>{const [y,mo,d]=String(m.date||'').split('-').map(Number);const [h,mi]=String(m.time||'00:00').split(':').map(Number);return new Date(y,(mo||1)-1,d||1,h||0,mi||0)};
 const fmtD=d=>d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
 const fmtT=d=>d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+const isoDay=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 
 /* ---------- board ---------- */
-const nextIdx=()=>MEETS.findIndex(m=>m.d>new Date());
-function drawNotes(){const n=nextIdx();
- $('#notes').innerHTML=MEETS.map((m,i)=>`<article class="note${i===n?' next':''}" style="background:${m.bg};--pin:${m.pin};--r:${[-2,1.5,-1,2,-1.5][i%5]}deg">
- <div class="d">${fmtD(m.d)}</div><div class="t">${m.t}</div><p>${m.p}</p><span class="tag">${fmtT(m.d)} · ${m.w}</span>${i===n?'<div class="tag" style="background:#c62828;color:#fff">NEXT UP</div>':''}</article>`).join('')}
-function tick(){const n=nextIdx();
- if(n<0){$('#nextTitle').textContent='No meetings scheduled';$('#nextInfo').textContent='Add the next one to the board!';$('#countdown').innerHTML='';return}
- const m=MEETS[n];$('#nextTitle').textContent='Next: '+m.t;
- $('#nextInfo').textContent=`${fmtD(m.d)}, ${fmtT(m.d)} — ${m.w}. ${m.p}`;
- let s=Math.max(0,Math.floor((m.d-new Date())/1000));const parts=[[Math.floor(s/86400),'days'],[Math.floor(s%86400/3600),'hours'],[Math.floor(s%3600/60),'min']];
- $('#countdown').innerHTML=parts.map(p=>`<div><b>${p[0]}</b><small>${p[1]}</small></div>`).join('')}
-drawNotes();tick();setInterval(()=>{tick()},30000);
+const sortedMeets=()=>meetings.map(m=>({...m,d:toDate(m)})).filter(m=>!isNaN(m.d)).sort((a,b)=>a.d-b.d);
+function drawNotes(){const ms=sortedMeets(),now=new Date(),n=ms.findIndex(m=>m.d>now);
+ const notes=ms.map((m,i)=>{const col=NOTE_COLORS[m.color]||NOTE_COLORS.Yellow;const past=m.d<now;
+  return `<article class="note${i===n?' next':''}" style="background:${col[0]};--pin:${col[1]};--r:${[-2,1.5,-1,2,-1.5][i%5]}deg;${past?'opacity:.55':''}">
+  <div class="d">${esc(fmtD(m.d))}</div><div class="t">${esc(m.title||'Untitled')}</div><p>${esc(m.desc||'')}</p><span class="tag">${esc(fmtT(m.d))}${m.place?' · '+esc(m.place):''}</span>${i===n?'<div class="tag" style="background:#c62828;color:#fff">NEXT UP</div>':''}${past?'<div class="tag">Done</div>':''}
+  <div class="acts edit-only"><button class="mini" data-em="${esc(m.id)}">Edit</button><button class="mini" data-dm="${esc(m.id)}">Delete</button></div></article>`}).join('');
+ $('#notes').innerHTML=notes+`<button class="addnote edit-only" id="addMeet">+ Add meeting</button>`+(ms.length?'':'<p class="sample">No meetings on the board yet.</p>')}
+function tick(){const now=new Date(),m=sortedMeets().find(x=>x.d>now);
+ if(!m){$('#nextTitle').textContent='No meetings scheduled';$('#nextInfo').textContent='Add the next one to the board in edit mode.';$('#countdown').innerHTML='';return}
+ $('#nextTitle').textContent='Next: '+(m.title||'Meeting');
+ $('#nextInfo').textContent=`${fmtD(m.d)}, ${fmtT(m.d)}${m.place?' — '+m.place:''}. ${m.desc||''}`;
+ const s=Math.max(0,Math.floor((m.d-now)/1000));
+ $('#countdown').innerHTML=[[Math.floor(s/86400),'days'],[Math.floor(s%86400/3600),'hours'],[Math.floor(s%3600/60),'min']].map(p=>`<div><b>${p[0]}</b><small>${p[1]}</small></div>`).join('')}
+setInterval(tick,30000);
+function drawRules(){$('#rules').innerHTML=rules.length?rules.map(r=>`<li>${esc(r)}</li>`).join(''):'<li style="list-style:none;margin-left:-22px;color:var(--soft)">No rules written yet.</li>'}
 
 $('#houses').innerHTML=Object.entries(HOUSES).map(([k,h])=>`<div class="house" style="--c:${h.c}"><h3>${k}</h3><p>${h.cols.map(c=>`<i class="sw" style="background:${c}"></i>`).join('')} ${h.txt}</p></div>`).join('');
 let filt='All';
 function drawChars(){
  $('#filters').innerHTML=['All',...Object.keys(HOUSES)].map(h=>`<button data-h="${h}" aria-pressed="${h===filt}">${h}</button>`).join('');
- $('#chars').innerHTML=CHARS.filter(c=>filt==='All'||c[1]===filt).map(c=>{const col=HOUSES[c[1]].c;const ini=c[0].split(' ').map(w=>w[0]).join('').slice(0,2);
-  return `<article class="ch" style="--c:${col}"><div class="av">${ini}</div><div><h3>${c[0]}</h3><div class="h">${c[1]}</div><p>${c[2]}</p><p class="f">${c[3]}</p></div></article>`}).join('')}
+ $('#chars').innerHTML=CHARS.filter(c=>filt==='All'||c[1]===filt).map(c=>{const col=HOUSES[c[1]].c,id=cid(c[0]),who=castMap[id];const ini=c[0].split(' ').map(w=>w[0]).join('').slice(0,2);
+  return `<article class="ch" style="--c:${col}"><div class="av">${ini}</div><div><h3>${c[0]}</h3><div class="h">${c[1]}</div><p>${c[2]}</p><p class="f">${c[3]}</p>
+  ${who?`<div class="cast">${c[0].split(' ')[0]}: <b>${esc(who)}</b></div>`:'<div class="cast none">Not cast yet</div>'}
+  <button class="mini edit-only" data-cast="${id}">${who?'Change member':'Assign member'}</button></div></article>`}).join('');
+ fillCharSelect()}
 $('#filters').addEventListener('click',e=>{const b=e.target.closest('button');if(b){filt=b.dataset.h;drawChars()}});
 drawChars();
+
+/* ---------- edit mode ---------- */
+$('#editToggle').addEventListener('click',()=>{editing=!editing;document.body.classList.toggle('editing',editing);$('#editToggle').setAttribute('aria-pressed',editing);$('#editToggle').textContent=editing?'Done editing':'Edit board'});
+
+/* dialog helper: fields [{k,label,type,value,options,hint}] */
+const dlg=$('#dlg');let dlgSave=null,dlgExtra=null;
+function openDlg(title,fields,onSave,extra){
+ $('#dlgForm').innerHTML=`<h3>${esc(title)}</h3>`+fields.map(f=>{const v=esc(f.value??'');
+  const inp=f.type==='select'?`<select id="f_${f.k}">${f.options.map(o=>`<option${o===f.value?' selected':''}>${esc(o)}</option>`).join('')}</select>`
+   :f.type==='textarea'?`<textarea id="f_${f.k}">${v}</textarea>`
+   :`<input id="f_${f.k}" type="${f.type||'text'}" value="${v}" maxlength="${f.max||120}">`;
+  return `<div style="${f.half?'':''}"><label for="f_${f.k}">${esc(f.label)}</label>${inp}${f.hint?`<p class="hint">${esc(f.hint)}</p>`:''}</div>`}).join('')
+  +`<p class="err" id="dlgErr" role="alert"></p><div class="dbtns">${extra?`<button type="button" class="btn danger" id="dlgExtra">${esc(extra.label)}</button>`:''}<button type="button" class="btn ghost" id="dlgCancel">Cancel</button><button class="btn" id="dlgOk">Save</button></div>`;
+ dlgSave=onSave;dlgExtra=extra||null;dlg.showModal();const first=dlg.querySelector('input,select,textarea');if(first)first.focus()}
+const dlgVal=k=>{const el=document.getElementById('f_'+k);return el?el.value.trim():''};
+const dlgErr=t=>{$('#dlgErr').textContent=t};
+$('#dlgForm').addEventListener('submit',async e=>{e.preventDefault();if(!dlgSave)return;$('#dlgOk').disabled=true;
+ try{const r=await dlgSave();if(r!==false)dlg.close()}catch(err){dlgErr(writeErr(err))}
+ const ok=$('#dlgOk');if(ok)ok.disabled=false});
+$('#dlgForm').addEventListener('click',async e=>{
+ if(e.target.id==='dlgCancel')dlg.close();
+ if(e.target.id==='dlgExtra'&&dlgExtra){try{await dlgExtra.run();dlg.close()}catch(err){dlgErr(writeErr(err))}}});
+function writeErr(err){if(err&&err.code==='invalid_argument')return 'Your access level does not allow this change. Ask the page owner.';if(err&&err.code==='quota_exceeded')return 'Storage is full. Delete some old items first.';return 'Could not save — please try again.'}
+
+/* toast with undo */
+let toastT=null,toastUndo=null;
+function toast(t,undo){$('#toastTxt').textContent=t;toastUndo=undo||null;$('#toastUndo').hidden=!undo;$('#toast').hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{$('#toast').hidden=true},7000)}
+$('#toastUndo').addEventListener('click',async()=>{$('#toast').hidden=true;if(toastUndo)try{await toastUndo()}catch(e){toast(writeErr(e))}});
+
+/* meetings */
+function meetDlg(m){const isNew=!m;m=m||{date:isoDay(new Date(Date.now()+7*864e5)),time:'15:00',title:'',desc:'',place:'',color:'Yellow'};
+ openDlg(isNew?'Add a meeting':'Edit meeting',[
+  {k:'title',label:'Title',value:m.title,max:60},{k:'date',label:'Date',type:'date',value:m.date},{k:'time',label:'Time',type:'time',value:m.time},
+  {k:'place',label:'Place',value:m.place,max:80},{k:'desc',label:'Details',value:m.desc,max:160},{k:'color',label:'Note colour',type:'select',options:Object.keys(NOTE_COLORS),value:m.color||'Yellow'}],
+  async()=>{const d={title:dlgVal('title'),date:dlgVal('date'),time:dlgVal('time')||'00:00',place:dlgVal('place'),desc:dlgVal('desc'),color:dlgVal('color')};
+   if(!d.title){dlgErr('Give the meeting a title.');return false}
+   if(!/^\d{4}-\d{2}-\d{2}$/.test(d.date)){dlgErr('Pick a date.');return false}
+   await S.put('meetings',isNew?'m'+Date.now().toString(36):m.id,d);toast(isNew?'Meeting added.':'Meeting updated.')})}
+$('#notes').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.id==='addMeet')return meetDlg();
+ if(b.dataset.em)return meetDlg(meetings.find(m=>m.id===b.dataset.em));
+ if(b.dataset.dm){const m=meetings.find(x=>x.id===b.dataset.dm);if(!m)return;const {id,...body}=m;
+  try{await S.del('meetings',id);toast(`Deleted “${m.title}”.`,()=>S.put('meetings',id,body))}catch(err){toast(writeErr(err))}}});
+
+/* rules */
+$('#editRules').addEventListener('click',()=>{
+ if(!rulesFresh){toast('Rules are still loading — try again in a moment.');return}
+ openDlg('Edit club rules',[{k:'rules',label:'One rule per line',type:'textarea',value:rules.join('\n')}],async()=>{
+  const old=rules.slice();const items=dlgVal('rules').split('\n').map(x=>x.trim()).filter(Boolean).slice(0,30);
+  await S.put('club','rules',{items});toast('Rules saved.',()=>S.put('club','rules',{items:old}))})});
+
+/* cast */
+$('#chars').addEventListener('click',e=>{const b=e.target.closest('[data-cast]');if(!b)return;const id=b.dataset.cast,c=CHAR_BY_ID[id],cur=castMap[id]||'';
+ if(!canAdmin){toast('Only the page owner and editors can assign roles.');return}
+ openDlg(`Who plays ${c[0]}?`,[{k:'member',label:'Member\'s real name',value:cur,max:40,hint:'This name is what they type to log in to the chat. Changing it resets their password.'}],
+  async()=>{const member=dlgVal('member');if(member===cur)return;
+   if(member){await S.put('cast',id,{member})}else{await S.del('cast',id)}
+   await S.del('accounts',id).catch(()=>{});toast(member?`${c[0]}: ${member}`:`${c[0]} is now uncast.`)},
+  cur?{label:'Reset password',run:async()=>{await S.del('accounts',id);toast(`Password for ${c[0]} reset. ${cur} sets a new one at next login.`)}}:null)});
 
 /* ---------- logo ---------- */
 const LOGO=`<defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a0a0a"/><stop offset="1" stop-color="#3b0606"/></linearGradient></defs>
@@ -389,53 +499,116 @@ $('#testDone').addEventListener('click',e=>{
  if(e.target.closest('#retake')){$('#testDone').hidden=true;$('#testStart').hidden=false;nameIn.focus()}
  if(e.target.closest('#toBoard')){show('board');$('#members').scrollIntoView({block:'center'})}});
 
-/* ---------- chat + members (shared db, with local fallback) ---------- */
-const hs=$('#house');hs.innerHTML=Object.keys(HOUSES).map(h=>`<option>${h}</option>`).join('');
-$('#nick').value=store.get('hp.nick','');hs.value=store.get('hp.house','Gryffindor');
-$('#nick').addEventListener('change',()=>store.set('hp.nick',$('#nick').value.trim()));
-hs.addEventListener('change',()=>store.set('hp.house',hs.value));
-let db=null,canWrite=true,local=false,myId=store.get('hp.cid',null);
-if(!myId){myId=Math.random().toString(36).slice(2,10);store.set('hp.cid',myId)}
+/* ---------- storage: shared db, or this device only as a fallback ---------- */
+let db=null,S=null,local=false;
+const LOCAL_SEED={
+ meetings:{m1:{title:'Yule Ball night',date:'2026-12-19',time:'19:00',place:'Great Hall Café, 2F',desc:'Costume party + Butterbeer. Dress robes encouraged.',color:'Yellow'},
+  m2:{title:'Book club',date:'2027-01-09',time:'15:00',place:'City library room B',desc:'Philosopher\'s Stone, chapters 1–6.',color:'Mint'}},
+ club:{rules:{items:['New members take the HPFT — 13 of 15 to join.','Spoilers for the new series go in a spoiler thread.','House pride yes, house wars no.','Bring snacks (Chocolate Frogs count).']}}};
+const Local={subs:{},
+ all(c){const v=store.get('hp.l.'+c,null);return v||(LOCAL_SEED[c]?JSON.parse(JSON.stringify(LOCAL_SEED[c])):{})},
+ rows(c){return Object.entries(this.all(c)).map(([id,d])=>({id,...d}))},
+ sub(c,cb){(this.subs[c]=this.subs[c]||[]).push(cb);cb(this.rows(c),false)},
+ emit(c){(this.subs[c]||[]).forEach(cb=>cb(this.rows(c),false))},
+ async get(c,id){return this.all(c)[id]||null},
+ async put(c,id,d){const a=this.all(c);a[id]=d;store.set('hp.l.'+c,a);this.emit(c)},
+ async del(c,id){const a=this.all(c);delete a[id];store.set('hp.l.'+c,a);this.emit(c)}};
+const Remote={
+ sub(c,cb,q){let r=db.collection(c);if(q)r=q(r);return r.onSnapshot(s=>cb(s.docs.map(d=>({id:d.id,...d.data()})),s.metadata.fromCache),e=>cb(null,false,e))},
+ async get(c,id){const s=await db.collection(c).doc(id).get();return s.exists?s.data():null},
+ put:(c,id,d)=>db.collection(c).doc(id).set(d),
+ del:(c,id)=>db.collection(c).doc(id).delete()};
+
+/* ---------- login ---------- */
+const norm=t=>String(t||'').normalize('NFC').replace(/\s+/g,'').toLowerCase();
+const b64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)));
+async function hashPw(pw,salt){
+ const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);
+ return b64(await crypto.subtle.deriveBits({name:'PBKDF2',salt:Uint8Array.from(atob(salt),ch=>ch.charCodeAt(0)),iterations:150000,hash:'SHA-256'},key,256))}
+let session=store.get('hp.session',null),accExists=null;
+function fillCharSelect(){const sel=$('#lgChar');if(!sel)return;const cur=sel.value||store.get('hp.lastChar','');
+ sel.innerHTML='<option value="">Choose your character…</option>'+Object.keys(HOUSES).map(h=>`<optgroup label="${h}">${CHARS.filter(c=>c[1]===h).map(c=>{const id=cid(c[0]);return `<option value="${id}"${castMap[id]?'':' disabled'}>${c[0]}${castMap[id]?'':' (not cast yet)'}</option>`}).join('')}</optgroup>`).join('');
+ if(cur&&castMap[cur])sel.value=cur}
+async function checkAccount(){const id=$('#lgChar').value;accExists=null;$('#lgErr').textContent='';
+ if(!id||!S){$('#pw2Wrap').hidden=true;$('#lgHint').textContent='';$('#lgBtn').textContent='Log in';return}
+ $('#lgHint').textContent='Checking…';
+ try{const a=await S.get('accounts',id);if($('#lgChar').value!==id)return;accExists=!!a}catch(e){accExists=null}
+ $('#pw2Wrap').hidden=accExists!==false;
+ $('#lgHint').textContent=accExists===false?'First time in? Choose a password (at least 4 characters) for this character.':'';
+ $('#lgBtn').textContent=accExists===false?'Create password & enter':'Log in'}
+$('#lgChar').addEventListener('change',checkAccount);
+$('#loginForm').addEventListener('submit',async e=>{e.preventDefault();const err=t=>{$('#lgErr').textContent=t};
+ const id=$('#lgChar').value,name=$('#lgName').value,pw=$('#lgPw').value;
+ if(!S){err('Still connecting — try again in a moment.');return}
+ if(!id){err('Choose your character.');return}
+ const cast=castMap[id];if(!cast){err('That character has no member assigned yet. Ask an editor to assign it in Who\'s who.');return}
+ if(norm(name)!==norm(cast)){err(`That real name doesn't match the member who plays ${CHAR_BY_ID[id][0]}.`);return}
+ if(!pw){err('Enter your password.');return}
+ if(!(crypto&&crypto.subtle)){err('This browser can\'t check passwords here.');return}
+ $('#lgBtn').disabled=true;
+ try{const acc=await S.get('accounts',id);
+  if(!acc){if(pw.length<4){err('Choose a password of at least 4 characters.');return}
+   if(pw!==$('#lgPw2').value){err('The two passwords don\'t match.');return}
+   const salt=b64(crypto.getRandomValues(new Uint8Array(16)));
+   await S.put('accounts',id,{member:cast,salt,hash:await hashPw(pw,salt),ts:Date.now()})}
+  else if(await hashPw(pw,acc.salt)!==acc.hash){err('Wrong password.');return}
+  session={char:id,name:cast};store.set('hp.session',session);store.set('hp.lastChar',id);
+  $('#lgPw').value='';$('#lgPw2').value='';err('');showRoom()}
+ catch(x){err(writeErr(x))}
+ finally{$('#lgBtn').disabled=false}});
+function showRoom(){const ok=!!(session&&castMap[session.char]&&norm(castMap[session.char])===norm(session.name));
+ $('#loginForm').hidden=ok;$('#room').hidden=!ok;
+ if(!ok)return;const c=CHAR_BY_ID[session.char];
+ $('#meCard').style.setProperty('--c',HOUSES[c[1]].c);
+ $('#meCard').innerHTML=`<b>${c[0]}</b>${esc(session.name)} · ${c[1]}`;drawMsgs();scrollMsgs()}
+$('#logout').addEventListener('click',()=>{session=null;store.set('hp.session',null);showRoom()});
+
+/* ---------- chat ---------- */
 const status=t=>{$('#chatStatus').textContent=t};
 let msgs=[];
 function scrollMsgs(){const b=$('#msgs');b.scrollTop=b.scrollHeight}
-function drawMsgs(){const box=$('#msgs');
+function drawMsgs(){const box=$('#msgs');if($('#room').hidden)return;
  if(!msgs.length){box.innerHTML='<p class="empty">No messages yet. Be the first to say hello!</p>';return}
  const near=box.scrollHeight-box.scrollTop-box.clientHeight<80;
  box.innerHTML=msgs.map(m=>{const c=(HOUSES[m.house]||{c:'#777'}).c;const d=new Date(m.ts||0);
-  return `<div class="msg${m.cid===myId?' me':''}" style="--c:${c}"><div class="who">${esc(m.name||'Anonymous')} <span style="font-weight:600">· ${esc(m.house||'')}</span><span class="when">${esc(d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</span></div><div class="txt">${esc(m.text||'')}</div></div>`}).join('');
- if(near||msgs[msgs.length-1]?.cid===myId)scrollMsgs()}
-function goLocal(why){local=true;msgs=store.get('hp.localChat',[]);drawMsgs();status(why+' Messages you send are kept on this device only.');
- drawMembers(store.get('hp.localMembers',[]))}
-function drawMembers(list){const el=$('#members');
- el.innerHTML=list.length?list.map(m=>`<span title="${esc(m.score)}/15">${esc(m.name)}</span>`).join(''):'<span style="border-color:var(--soft);color:var(--soft)">No members yet — pass the HPFT to be first!</span>'}
-async function addMember(name,score){const rec={name:String(name).slice(0,40),score,ts:Date.now()};
- if(db&&!local){try{await db.collection('members').doc(myId+'-'+Date.now()).set(rec);return}catch(e){}}
- const l=store.get('hp.localMembers',[]);l.push(rec);store.set('hp.localMembers',l);drawMembers(l)}
-$('#sendForm').addEventListener('submit',async e=>{e.preventDefault();const text=$('#msgIn').value.trim();if(!text)return;
- const name=$('#nick').value.trim()||'Anonymous';store.set('hp.nick',name==='Anonymous'?'':name);
- const m={name:name.slice(0,30),house:hs.value,text:text.slice(0,500),ts:Date.now(),cid:myId};
- $('#msgIn').value='';
- if(local||!db){msgs.push(m);store.set('hp.localChat',msgs.slice(-200));drawMsgs();scrollMsgs();return}
- if(!canWrite){status('You can read the chat, but your access level does not allow posting.');return}
- $('#sendBtn').disabled=true;
- try{await db.collection('chat').doc().set(m)}
- catch(err){if(err&&err.code==='invalid_argument'){canWrite=false;$('#msgIn').disabled=true;$('#sendBtn').disabled=true;status('You can read the chat, but your access level does not allow posting. Ask the owner to make you a Contributor.');return}
-  if(err&&err.code==='quota_exceeded'){status('The chat is full. Ask the owner to clear old messages.')}else status('Could not send — please try again.');$('#msgIn').value=text}
+  return `<div class="msg${session&&m.cid===session.char?' me':''}" style="--c:${c}"><div class="who">${esc(m.name||'Anonymous')} <span style="font-weight:600">· ${esc(m.real||m.house||'')}</span><span class="when">${esc(d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</span></div><div class="txt">${esc(m.text||'')}</div></div>`}).join('');
+ if(near||(session&&msgs[msgs.length-1]?.cid===session.char))scrollMsgs()}
+$('#sendForm').addEventListener('submit',async e=>{e.preventDefault();const text=$('#msgIn').value.trim();if(!text||!session||!S)return;
+ const c=CHAR_BY_ID[session.char];
+ const m={name:c[0],real:session.name,house:c[1],text:text.slice(0,500),ts:Date.now(),cid:session.char};
+ $('#msgIn').value='';$('#sendBtn').disabled=true;
+ try{await S.put('chat','c'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),m)}
+ catch(err){status(writeErr(err));$('#msgIn').value=text}
  $('#sendBtn').disabled=false});
+
+/* ---------- members (HPFT passes) ---------- */
+function drawMembers(list){const el=$('#members');
+ el.innerHTML=list.length?list.sort((a,b)=>(a.ts||0)-(b.ts||0)).map(m=>`<span title="${esc(m.score)}/15">${esc(m.name)}</span>`).join(''):'<span style="border-color:var(--soft);color:var(--soft)">No members yet — pass the HPFT to be first!</span>'}
+async function addMember(name,score){if(!S)return;try{await S.put('members','p'+Date.now().toString(36),{name:String(name).slice(0,40),score,ts:Date.now()})}catch(e){}}
+
+/* ---------- start ---------- */
+function startWith(store_){S=store_;
+ let t=setTimeout(()=>{if(!S.ready)toast('Shared data is slow to load — what you see may be out of date.')},10000);
+ const done=fresh=>{if(fresh){S.ready=true;clearTimeout(t)}};
+ const lost=e=>{clearTimeout(t);toast('The connection to shared data was lost. Reload the page to reconnect.')};
+ S.sub('meetings',(rows,cache,e)=>{if(e)return lost(e);meetings=rows;drawNotes();tick();done(!cache)});
+ S.sub('club',(rows,cache,e)=>{if(e)return lost(e);const r=rows.find(x=>x.id==='rules');rules=r&&Array.isArray(r.items)?r.items.map(String):[];rulesFresh=rulesFresh||!cache;drawRules()});
+ S.sub('cast',(rows,cache,e)=>{if(e)return lost(e);castMap=Object.fromEntries(rows.map(r=>[r.id,String(r.member||'')]).filter(r=>r[1]));drawChars();showRoom();checkAccount()});
+ S.sub('members',(rows,cache,e)=>{if(e)return drawMembers([]);drawMembers(rows)});
+ S.sub('chat',(rows,cache,e)=>{if(e){status('The chat connection was lost. Reload the page to reconnect.');return}
+  msgs=rows.sort((a,b)=>(a.ts||0)-(b.ts||0));drawMsgs();status(cache?'Connecting…':(local?'Saved on this device only — shared chat is not available in this view.':'Live · '+msgs.length+' recent messages'))},
+  local?null:q=>q.orderBy('ts','desc').limit(150))}
 (async()=>{
- const timer=setTimeout(()=>{if(!db)goLocal('Shared chat is not reachable right now.')},12000);
  for(let k=0;k<20&&!(window.claude&&window.claude.use);k++)await new Promise(r=>setTimeout(r,250));
- try{db=window.claude&&window.claude.use?await window.claude.use('db'):null}catch(e){db=null}
- if(local)return;clearTimeout(timer);
- if(!db){goLocal('Shared chat is not available in this view.');return}
- let loaded=false;const t2=setTimeout(()=>{if(!loaded)status('Still connecting — messages may be out of date.')},10000);
- db.collection('chat').orderBy('ts','desc').limit(150).onSnapshot(s=>{
-  msgs=s.docs.map(d=>d.data()).reverse();drawMsgs();
-  if(!s.metadata.fromCache){loaded=true;clearTimeout(t2);status('Live · '+msgs.length+' recent messages')}
- },err=>{clearTimeout(t2);status('The chat connection was lost. Reload the page to reconnect.')});
- db.collection('members').orderBy('ts','asc').limit(500).onSnapshot(s=>drawMembers(s.docs.map(d=>d.data())),()=>drawMembers([]));
+ const use=n=>window.claude&&window.claude.use?Promise.race([window.claude.use(n),new Promise(r=>setTimeout(()=>r(null),12000))]).catch(()=>null):Promise.resolve(null);
+ db=await use('db');
+ if(!db){local=true;$('#editNote').textContent='Shared data is not available in this view: changes here are saved on this device only.';startWith(Local);return}
+ startWith(Remote);
+ const user=await use('user');
+ if(user){try{const w=await user.can('data.write');if(w===false){canWrite=false;$('#editToggle').hidden=true;$('#editNote').textContent='You have view-only access, so the board is read-only for you.'}
+  const a=await user.canEdit();if(a===false)canAdmin=false}catch(e){}}
 })();
+
 }
 </script>
 </body>
