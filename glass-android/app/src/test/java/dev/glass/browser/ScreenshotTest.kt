@@ -123,4 +123,47 @@ class ScreenshotTest {
         a.stopEditing()
         shot(a, "16_private")
     }
+
+    /** 색이 많은 가짜 페이지를 웹뷰 위에 깔아 유리 굴절을 확인 */
+    private fun addBackdrop(a: MainActivity) {
+        val f = MainActivity::class.java.getDeclaredField("content").apply { isAccessible = true }
+        val content = f.get(a) as android.widget.FrameLayout
+        val dark = (a.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        content.addView(SampleBackdrop(a, dark), 1, android.widget.FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun scrollSheet(a: MainActivity, dy: Int) {
+        fun find(v: android.view.View): android.widget.ScrollView? {
+            if (v is android.view.ViewGroup) for (i in v.childCount - 1 downTo 0) find(v.getChildAt(i))?.let { return it }
+            return if (v is android.widget.ScrollView && v.isShown) v else null
+        }
+        find(a.window.decorView)?.scrollTo(0, dy)
+    }
+
+    @Test fun toolbar() = runToolbar("")
+
+    @Test @Config(qualifiers = "+night") fun toolbarDark() = runToolbar("dark_")
+
+    private fun runToolbar(p: String) {
+        val a = launch()
+        a.navigate("https://example.com/")
+        addBackdrop(a)
+        shot(a, "${p}20_glass_compact")
+
+        val s = Settings(a)
+        s.compactItems = listOf("back", "forward", Settings.ADDRESS, "tabs", Settings.MORE)
+        a.rebuildToolbar(); shot(a, "${p}21_compact_custom")
+
+        a.setBarStyle(1); shot(a, "${p}22_classic_bottom")
+        a.setTopBar(true); shot(a, "${p}23_classic_top")
+        a.setBarStyle(0); shot(a, "${p}24_compact_top")
+        a.setTopBar(false)
+
+        a.openToolbarEditor(); shot(a, "${p}25_editor")
+        scrollSheet(a, 2000); shot(a, "${p}26_editor_list")
+        a.onBackPressed(); settle()
+        a.setBarStyle(1)
+        a.openToolbarEditor(); scrollSheet(a, 600); shot(a, "${p}27_editor_classic")
+    }
 }

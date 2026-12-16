@@ -57,6 +57,25 @@ class Settings(ctx: Context) {
     var readerFont: Int get() = p.getInt("readerFont", 0); set(v) = p.edit().putInt("readerFont", v).apply()
     var readerSize: Int get() = p.getInt("readerSize", 100); set(v) = p.edit().putInt("readerSize", v).apply()
 
+    // ── 툴바 ──
+    /** 0 = 간결 (주소창 양옆에 버튼), 1 = 클래식 (주소창 + 아래 별도 툴바) */
+    var barStyle: Int get() = p.getInt("barStyle", 0); set(v) = p.edit().putInt("barStyle", v).apply()
+    var compactItems: List<String>
+        get() = items("compactItems", DEFAULT_COMPACT, ADDRESS)
+        set(v) = p.edit().putString("compactItems", v.joinToString(",")).apply()
+    var classicItems: List<String>
+        get() = items("classicItems", DEFAULT_CLASSIC, null)
+        set(v) = p.edit().putString("classicItems", v.joinToString(",")).apply()
+
+    /** 저장된 목록을 읽되 모르는 항목은 버리고, 빠질 수 없는 항목(더 보기, 주소창)은 반드시 넣는다 */
+    private fun items(key: String, def: List<String>, address: String?): List<String> {
+        val raw = p.getString(key, null)?.split(',')?.filter { it.isNotBlank() } ?: return def
+        val out = raw.filter { it in TOOL_IDS || it == address }.distinct().toMutableList()
+        if (address != null && address !in out) out.add(0, address)
+        if (MORE !in out) out.add(MORE)
+        return out
+    }
+
     fun perm(kind: String): Perm = runCatching { Perm.valueOf(p.getString("perm_$kind", "ASK")!!) }.getOrDefault(Perm.ASK)
     fun setPerm(kind: String, v: Perm) = p.edit().putString("perm_$kind", v.name).apply()
 
@@ -82,6 +101,16 @@ class Settings(ctx: Context) {
         const val CAMERA = "camera"
         const val MIC = "mic"
         const val LOCATION = "location"
+
+        const val ADDRESS = "address"
+        const val MORE = "more"
+        val TOOL_IDS = listOf("back", "forward", "share", "bookmarks", "tabs", "newtab", "reload", "reader", "find",
+            "favorite", "reading", "history", "downloads", "private", "translate", "listen", "desktop", "settings", MORE)
+        val DEFAULT_COMPACT = listOf("back", ADDRESS, MORE)
+        val DEFAULT_CLASSIC = listOf("back", "forward", "share", "bookmarks", "tabs", MORE)
+        /** 간결: 주소창 옆 버튼 최대 개수, 클래식: 툴바 버튼 최대 개수 */
+        const val MAX_COMPACT = 4
+        const val MAX_CLASSIC = 7
 
         fun parseSuggest(body: String, ddg: Boolean): List<String> = runCatching {
             val arr = JSONArray(body)

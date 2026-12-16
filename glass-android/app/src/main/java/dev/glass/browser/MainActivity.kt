@@ -190,8 +190,6 @@ open class MainActivity : Activity() {
 
     private lateinit var barHolder: FrameLayout
     private lateinit var fullRow: LinearLayout
-    private lateinit var backBtn: GlassView
-    private lateinit var backIcon: ImageView
     private lateinit var capsule: GlassView
     private lateinit var normalBox: LinearLayout
     private lateinit var pageMenuBtn: ImageView
@@ -202,7 +200,16 @@ open class MainActivity : Activity() {
     internal lateinit var edit: EditText
     private lateinit var clearBtn: View
     private lateinit var progress: View
-    private lateinit var moreBtn: GlassView
+    /** 더 보기(···) 버튼. 툴바 구성에 따라 주소창 옆 유리 버튼이거나 클래식 툴바의 아이콘 */
+    private lateinit var moreBtn: View
+    private var backView: View? = null
+    private val toolIcons = HashMap<String, MutableList<ImageView>>()
+    private lateinit var toolHolder: FrameLayout
+    private lateinit var toolBar: GlassView
+    private lateinit var toolInner: LinearLayout
+    private var toolShown = false
+    /** 탭 개요가 열려 있는(또는 열리는 중인) 동안 true. 닫힘 애니메이션 중에는 이미 false */
+    private var overviewShowing = false
     private lateinit var cancelBtn: GlassView
     private lateinit var miniBar: GlassView
     private lateinit var miniText: TextView
@@ -258,6 +265,9 @@ open class MainActivity : Activity() {
     private val overviewOpen get() = overview.visibility == View.VISIBLE
     private val topBar get() = settings.topBar
     private val barArea get() = dpi(66)
+    private val classic get() = settings.barStyle == 1
+    /** 클래식 + 하단일 때 주소창이 툴바 위로 올라가는 높이 */
+    private val toolShift get() = if (classic && !topBar) dpi(58) else 0
     private fun groupTabs() = tabs.filter { it.group == currentGroup }
     private fun defaultGroupName() = if (isPrivate) "개인 정보 보호" else "${tabs.count { it.group.isEmpty() }}개의 탭"
     private fun groupLabel(g: String = currentGroup) = if (g.isEmpty()) defaultGroupName() else g
@@ -480,13 +490,16 @@ open class MainActivity : Activity() {
         readerView.setPadding(0, 0, 0, 0)
         (readerView.layoutParams as FrameLayout.LayoutParams).apply { topMargin = top; bottomMargin = bottomPad }
         readerView.requestLayout()
-        val overlayBottom = if (topBar) max(navBottom, imeBottom) + dpi(16) else max(navBottom, imeBottom) + dpi(84)
+        val classicExtra = if (classic) dpi(58) else 0
+        val overlayBottom = max(navBottom, imeBottom) + (if (topBar) dpi(16) else dpi(84)) + classicExtra
         startList.setPadding(0, top + dpi(8), 0, overlayBottom)
         suggestList.setPadding(0, top + dpi(8), 0, overlayBottom)
-        errorView.setPadding(dpi(36), top, dpi(36), navBottom + dpi(80))
+        errorView.setPadding(dpi(36), top, dpi(36), navBottom + dpi(80) + classicExtra)
         val bl = barHolder.layoutParams as FrameLayout.LayoutParams
-        if (topBar) { bl.topMargin = insetTop + dpi(8); bl.bottomMargin = 0 } else { bl.topMargin = 0; bl.bottomMargin = navBottom + dpi(8) }
+        if (topBar) { bl.topMargin = insetTop + dpi(8); bl.bottomMargin = 0 } else { bl.topMargin = 0; bl.bottomMargin = navBottom + dpi(8) + toolShift }
         barHolder.requestLayout()
+        (toolHolder.layoutParams as FrameLayout.LayoutParams).bottomMargin = navBottom + dpi(8)
+        toolHolder.requestLayout()
         (ptr.layoutParams as FrameLayout.LayoutParams).topMargin = top + dpi(10)
         ptr.requestLayout()
         (overviewBar.layoutParams as FrameLayout.LayoutParams).bottomMargin = navBottom + dpi(8)
@@ -495,16 +508,43 @@ open class MainActivity : Activity() {
         applyImeOffset()
     }
 
+    /** 주소창 줄의 세로 이동: 키보드 위로 올리거나, 클래식 하단에서 축소되면 툴바 자리로 내려감 */
+    private fun barTy(): Float {
+        if (topBar) return 0f
+        val kb = max(0, imeBottom - navBottom)
+        if (minimized) return toolShift.toFloat()
+        return -max(0, kb - toolShift).toFloat()
+    }
+
+    /** 클래식 툴바는 키보드·편집·찾기·축소·탭 개요 중에는 숨김 (Safari 와 동일) */
+    private fun updateToolRow() {
+        val kb = max(0, imeBottom - navBottom)
+        setToolRowShown(classic && !overviewShowing && !editing && !finding && !minimized && kb <= dpi(80))
+    }
+
+    private fun setToolRowShown(show: Boolean) {
+        if (show == toolShown) return
+        toolShown = show
+        if (show) {
+            toolHolder.visibility = View.VISIBLE
+            if (toolHolder.alpha >= 1f) { toolHolder.alpha = 0f; toolHolder.translationY = dp(40) }
+            toolHolder.anim(520, Spring(0.8f)).alpha(1f).translationY(0f).start()
+        } else {
+            toolHolder.anim(200).alpha(0f).translationY(dp(40)).withEndAction { if (!toolShown) toolHolder.visibility = View.INVISIBLE }.start()
+        }
+    }
+
     private fun applyImeOffset() {
         val kb = max(0, imeBottom - navBottom)
         alertCard?.translationY = -kb / 2f
+        updateToolRow()
         if (overviewOpen) return
         if (topBar) {
             barHolder.translationY = 0f
             barHolder.visibility = View.VISIBLE
             return
         }
-        barHolder.translationY = -kb.toFloat()
+        barHolder.translationY = barTy()
         // 웹페이지 입력창에 타이핑 중이면 바가 입력창을 가리지 않도록 숨김 (Safari 와 동일)
         val typingInPage = kb > dpi(80) && !editing && !finding && alertLayer == null
         barHolder.visibility = if (typingInPage) View.INVISIBLE else View.VISIBLE
@@ -530,25 +570,26 @@ open class MainActivity : Activity() {
 
     // ════════════════════════════════ UI 구성 ════════════════════════════════
 
-    private fun glassButton(radius: Float, backdropView: View = content, onClick: () -> Unit) = GlassView(this).apply {
+    /** 유리 버튼: 누르면 iOS 26 처럼 커지면서 빛나고 손가락을 따라 늘어난다 */
+    private fun glassButton(radius: Float, backdropView: View = content, grow: Float = 0.1f, onClick: () -> Unit) = GlassView(this).apply {
         cornerRadius = radius
         tint = pal.glass
         dark = pal.dark
         backdrop = backdropView
         elevation = dp(8)
-        foreground = ripple(pal.ripple, roundRect(Color.WHITE, radius))
+        liquidPress = grow
         isClickable = true
         setOnClickListener { onClick() }
-        pressable(0.9f)
     }
 
-    private fun glassCircle(icon: Int, backdropView: View = content, onClick: () -> Unit): GlassView = glassButton(dp(25), backdropView, onClick).apply {
-        addView(ImageView(context).apply {
-            setImageResource(icon)
-            imageTintList = ColorStateList.valueOf(pal.label)
-            scaleType = ImageView.ScaleType.CENTER
-        }, flp(MATCH, MATCH))
-    }
+    private fun glassCircle(icon: Int, backdropView: View = content, size: Int = 50, onClick: () -> Unit): GlassView =
+        glassButton(dp(size / 2f), backdropView, 0.16f, onClick).apply {
+            addView(ImageView(context).apply {
+                setImageResource(icon)
+                imageTintList = ColorStateList.valueOf(pal.label)
+                scaleType = ImageView.ScaleType.CENTER
+            }, flp(MATCH, MATCH))
+        }
 
     private fun smallIcon(icon: Int, tint: Int = pal.label, onClick: () -> Unit) = ImageView(this).apply {
         setImageResource(icon)
@@ -613,7 +654,9 @@ open class MainActivity : Activity() {
         root.addView(ptr, flp(dpi(40), dpi(40), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
 
         buildBar()
+        root.addView(toolHolder, flp(MATCH, WRAP, Gravity.BOTTOM))
         root.addView(barHolder, flp(MATCH, WRAP, Gravity.BOTTOM))
+        rebuildToolbar()
         setContentView(root)
     }
 
@@ -652,12 +695,8 @@ open class MainActivity : Activity() {
                 setInterpolator(LayoutTransition.CHANGE_DISAPPEARING, SMOOTH)
             }
         }
-        backBtn = glassCircle(R.drawable.ic_back) { goBack() }
-        backIcon = backBtn.getChildAt(0) as ImageView
-        backBtn.setOnLongClickListener { showBackHistory(); true }
-
         capsule = GlassView(this).apply {
-            cornerRadius = dp(25); tint = pal.glass; dark = pal.dark; backdrop = content; elevation = dp(8)
+            cornerRadius = dp(25); tint = pal.glass; dark = pal.dark; backdrop = content; elevation = dp(8); liquidPress = 0.025f
         }
         normalBox = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(4), 0, dpi(4), 0) }
         pageMenuBtn = smallIcon(R.drawable.ic_textformat) { showPageMenu() }
@@ -740,18 +779,14 @@ open class MainActivity : Activity() {
         capsule.addView(editBox, flp(MATCH, MATCH))
         capsule.addView(progress, flp(MATCH, dpi(2.5f), Gravity.BOTTOM).apply { leftMargin = dpi(18); rightMargin = dpi(18); bottomMargin = dpi(1) })
 
-        moreBtn = glassCircle(R.drawable.ic_ellipsis) { showMoreMenu() }
         cancelBtn = glassCircle(R.drawable.ic_close) { stopEditing() }.apply { visibility = View.GONE }
 
-        fullRow.addView(backBtn, llp(dpi(50), dpi(50)).apply { marginEnd = dpi(8) })
-        fullRow.addView(capsule, llp(0, dpi(50), 1f))
-        fullRow.addView(moreBtn, llp(dpi(50), dpi(50)).apply { marginStart = dpi(8) })
-        fullRow.addView(cancelBtn, llp(dpi(50), dpi(50)).apply { marginStart = dpi(8) })
+        // 버튼 구성은 rebuildToolbar() 가 설정에 따라 채움
         fullRow.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> v.pivotX = v.width / 2f; v.pivotY = if (topBar) 0f else v.height.toFloat() }
         barHolder.addView(fullRow, flp(MATCH, dpi(50), Gravity.BOTTOM))
 
         // ─── 스크롤 시 축소된 주소 알약 ───
-        miniBar = glassButton(dp(17)) { setMinimized(false) }.apply { visibility = View.GONE; elevation = dp(6) }
+        miniBar = glassButton(dp(17), grow = 0.08f) { setMinimized(false) }.apply { visibility = View.GONE; elevation = dp(6) }
         miniText = TextView(this).apply { sp(13f, medium = true); setTextColor(pal.label); maxLines = 1; gravity = Gravity.CENTER; setPadding(dpi(18), 0, dpi(18), 0) }
         miniBar.addView(miniText, flp(WRAP, MATCH))
         barHolder.addView(miniBar, flp(WRAP, dpi(34), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
@@ -784,12 +819,193 @@ open class MainActivity : Activity() {
         findInner.addView(smallIcon(R.drawable.ic_up) { findTarget()?.findNext(false) }, llp(dpi(40), dpi(40)))
         findInner.addView(smallIcon(R.drawable.ic_down) { findTarget()?.findNext(true) }, llp(dpi(40), dpi(40)))
         findCapsule.addView(findInner, flp(MATCH, MATCH))
-        val findDone = glassButton(dp(25)) { closeFind() }.apply {
+        val findDone = glassButton(dp(25), grow = 0.08f) { closeFind() }.apply {
             addView(TextView(context).apply { text = "완료"; sp(16f, bold = true); setTextColor(pal.blue); gravity = Gravity.CENTER; setPadding(dpi(20), 0, dpi(20), 0) }, flp(WRAP, MATCH))
         }
         findRow.addView(findCapsule, llp(0, dpi(50), 1f))
         findRow.addView(findDone, llp(WRAP, dpi(50)).apply { marginStart = dpi(8) })
         barHolder.addView(findRow, flp(MATCH, dpi(50), Gravity.BOTTOM))
+
+        // ─── 클래식 툴바 (주소창과 분리된 아이콘 줄, 항상 화면 아래) ───
+        toolHolder = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(dpi(12), 0, dpi(12), 0); visibility = View.GONE }
+        toolBar = GlassView(this).apply { cornerRadius = dp(25); tint = pal.glass; dark = pal.dark; backdrop = content; elevation = dp(8) }
+        toolInner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(6), 0, dpi(6), 0) }
+        toolBar.addView(toolInner, flp(MATCH, MATCH))
+        toolHolder.addView(toolBar, flp(MATCH, dpi(50)))
+    }
+
+    // ════════════════════════════════ 툴바 구성 ════════════════════════════════
+
+    private class Tool(val id: String, val label: String, val icon: Int)
+
+    private val toolCatalog = listOf(
+        Tool("back", "뒤로", R.drawable.ic_back),
+        Tool("forward", "앞으로", R.drawable.ic_forward),
+        Tool("share", "공유", R.drawable.ic_share),
+        Tool("bookmarks", "즐겨찾기 목록", R.drawable.ic_book),
+        Tool("tabs", "탭", R.drawable.ic_tabs),
+        Tool("newtab", "새로운 탭", R.drawable.ic_plus),
+        Tool("reload", "새로고침", R.drawable.ic_reload),
+        Tool("reader", "읽기 도구", R.drawable.ic_reader),
+        Tool("find", "페이지에서 찾기", R.drawable.ic_search),
+        Tool("favorite", "즐겨찾기에 추가", R.drawable.ic_star),
+        Tool("reading", "읽기 목록", R.drawable.ic_glasses),
+        Tool("history", "방문 기록", R.drawable.ic_clock),
+        Tool("downloads", "다운로드", R.drawable.ic_download),
+        Tool("private", "개인 정보 보호", R.drawable.ic_hand),
+        Tool("translate", "번역", R.drawable.ic_translate),
+        Tool("listen", "페이지 듣기", R.drawable.ic_speaker),
+        Tool("desktop", "데스크탑 사이트", R.drawable.ic_desktop),
+        Tool("settings", "설정", R.drawable.ic_gear),
+        Tool(Settings.MORE, "더 보기", R.drawable.ic_ellipsis),
+        Tool(Settings.ADDRESS, "주소창", R.drawable.ic_search),
+    )
+
+    private fun toolOf(id: String) = toolCatalog.first { it.id == id }
+
+    /** 설정의 툴바 구성대로 주소창 줄과 클래식 툴바를 다시 만든다 */
+    internal fun rebuildToolbar() {
+        toolIcons.clear()
+        backView = null
+        val lt = fullRow.layoutTransition
+        fullRow.layoutTransition = null
+        fullRow.removeAllViews()
+        toolInner.removeAllViews()
+        if (classic) {
+            fullRow.addView(capsule, llp(0, dpi(50), 1f))
+            settings.classicItems.forEach { id -> toolInner.addView(toolIconButton(id), llp(0, dpi(44), 1f)) }
+        } else {
+            val items = settings.compactItems
+            val n = items.count { it != Settings.ADDRESS }
+            val size = when { n <= 2 -> 50; n == 3 -> 46; else -> 44 }
+            val gap = if (n <= 2) 8 else 6
+            items.forEachIndexed { i, id ->
+                val lp = if (id == Settings.ADDRESS) llp(0, dpi(50), 1f) else llp(dpi(size), dpi(size))
+                if (i > 0) lp.marginStart = dpi(gap)
+                fullRow.addView(if (id == Settings.ADDRESS) capsule else toolCircle(id, size), lp)
+            }
+        }
+        fullRow.addView(cancelBtn, llp(dpi(50), dpi(50)).apply { marginStart = dpi(8) })
+        if (editing) setRowButtons(false)
+        fullRow.layoutTransition = lt
+        toolShown = false
+        toolHolder.visibility = View.GONE
+        if (::pages.isInitialized && active != null) syncUi()
+        if (::statusStrip.isInitialized) applyLayout()
+    }
+
+    private fun registerTool(id: String, v: View, img: ImageView) {
+        toolIcons.getOrPut(id) { mutableListOf() }.add(img)
+        when (id) {
+            Settings.MORE -> moreBtn = v
+            "back" -> { backView = v; v.setOnLongClickListener { showBackHistory(); true } }
+            "forward" -> v.setOnLongClickListener { showForwardHistory(); true }
+            "tabs" -> v.setOnLongClickListener { haptic(); showTabsButtonMenu(v); true }
+        }
+        v.contentDescription = toolOf(id).label
+    }
+
+    private fun toolCircle(id: String, size: Int): GlassView {
+        lateinit var v: GlassView
+        v = glassCircle(toolOf(id).icon, size = size) { runTool(id, v) }
+        registerTool(id, v, v.getChildAt(0) as ImageView)
+        return v
+    }
+
+    private fun toolIconButton(id: String): View {
+        lateinit var v: ImageView
+        v = smallIcon(toolOf(id).icon) { runTool(id, v) }
+        registerTool(id, v, v)
+        return v
+    }
+
+    private fun runTool(id: String, anchor: View) {
+        val t = active ?: return
+        val page = !t.showStart && t.url.isNotEmpty() && t.errorCode == null
+        when (id) {
+            "back" -> goBack()
+            "forward" -> goForward()
+            "share" -> if (page) share(t.url)
+            "bookmarks" -> openLibrary(0)
+            "tabs" -> openOverview()
+            "newtab" -> newTab(focus = true)
+            "reload" -> if (!t.showStart) reloadOrStop()
+            "reader" -> when {
+                t.reader -> exitReader(t)
+                t.readerAvailable -> enterReader(t)
+                else -> toast("이 페이지는 읽기 도구를 지원하지 않습니다")
+            }
+            "find" -> if (page) openFind()
+            "favorite" -> if (page) { toggleFavorite(t); syncUi() }
+            "reading" -> openLibrary(1)
+            "history" -> openLibrary(2)
+            "downloads" -> openDownloads()
+            "private" -> if (isPrivate) openNormal() else openPrivate()
+            "translate" -> if (page) translate(t)
+            "listen" -> if (page || t.reader) listen(t)
+            "desktop" -> if (page) toggleDesktop(t)
+            "settings" -> openSettings()
+            Settings.MORE -> showMoreMenu()
+        }
+        haptic()
+        anchor.isPressed = false
+    }
+
+    /** 편집 중에는 주소창 옆 버튼을 숨기고 취소 버튼만 */
+    private fun setRowButtons(visible: Boolean) {
+        for (i in 0 until fullRow.childCount) {
+            val c = fullRow.getChildAt(i)
+            if (c !== capsule && c !== cancelBtn) c.visibility = if (visible) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun syncTools(t: Tab) {
+        val page = !t.showStart && t.url.isNotEmpty() && t.errorCode == null
+        fun each(id: String, f: (ImageView) -> Unit) = toolIcons[id]?.forEach(f)
+        each("back") { it.alpha = if (canBack(t) || t.reader) 1f else 0.3f }
+        each("forward") { it.alpha = if (canForward(t)) 1f else 0.3f }
+        each("reload") {
+            it.alpha = if (t.showStart) 0.3f else 1f
+            it.setImageResource(if (t.loading) R.drawable.ic_close else R.drawable.ic_reload)
+        }
+        each("reader") {
+            it.alpha = if (t.readerAvailable || t.reader) 1f else 0.3f
+            it.imageTintList = ColorStateList.valueOf(if (t.reader) pal.blue else pal.label)
+        }
+        each("favorite") {
+            val fav = page && store.isFavorite(t.url)
+            it.alpha = if (page) 1f else 0.3f
+            it.setImageResource(if (fav) R.drawable.ic_star_fill else R.drawable.ic_star)
+            it.imageTintList = ColorStateList.valueOf(if (fav) pal.blue else pal.label)
+        }
+        listOf("share", "find", "translate", "desktop").forEach { id -> each(id) { it.alpha = if (page) 1f else 0.3f } }
+        each("listen") { it.alpha = if (page || t.reader) 1f else 0.3f; it.imageTintList = ColorStateList.valueOf(if (speaking) pal.blue else pal.label) }
+        each("desktop") { it.setImageResource(if (t.desktop) R.drawable.ic_phone else R.drawable.ic_desktop) }
+    }
+
+    private fun showForwardHistory() {
+        val t = active ?: return
+        val list = t.webView.copyBackForwardList()
+        val cur = list.currentIndex
+        val items = (cur + 1..min(list.size - 1, cur + 12)).map { i ->
+            val h = list.getItemAtIndex(i)
+            item(h.title?.ifBlank { null } ?: hostOf(h.url), 0) { t.webView.goBackOrForward(i - cur) }
+        }
+        if (items.isEmpty()) return
+        haptic()
+        showMenu(toolIcons["forward"]?.firstOrNull()?.let { if (it.parent is GlassView) it.parent as View else it } ?: capsule, listOf(items))
+    }
+
+    private fun showTabsButtonMenu(anchor: View) {
+        val t = active ?: return
+        showMenu(anchor, listOf(
+            listOf(
+                item("새로운 탭", R.drawable.ic_plus) { newTab(focus = true) },
+                if (isPrivate) item("일반 탭으로 돌아가기", R.drawable.ic_tabs) { openNormal() }
+                else item("새로운 개인 정보 보호 탭", R.drawable.ic_hand) { openPrivate() },
+            ),
+            listOf(item("이 탭 닫기", R.drawable.ic_close, destructive = true) { closeTab(t) }),
+        ))
     }
 
     private fun findTarget(): WebView? = active?.let { if (it.reader) readerView else it.webView }
@@ -1412,7 +1628,7 @@ open class MainActivity : Activity() {
 
     private fun syncUi() {
         val t = active ?: return
-        backIcon.alpha = if (canBack(t) || t.reader) 1f else 0.3f
+        syncTools(t)
         if (t.showStart) {
             domainIcon.visibility = View.VISIBLE
             domainIcon.setImageResource(if (isPrivate) R.drawable.ic_hand else R.drawable.ic_search)
@@ -1455,6 +1671,8 @@ open class MainActivity : Activity() {
         if (minimized == m) return
         if (m && (editing || finding || menuLayer != null || sheetLayer != null || overviewOpen)) return
         minimized = m
+        updateToolRow()
+        if (toolShift > 0) barHolder.anim(420, if (m) SMOOTH else Spring(0.8f)).translationY(barTy()).start()
         val dir = if (topBar) -1f else 1f
         if (m) {
             fullRow.anim(240).alpha(0f).scaleX(0.82f).scaleY(0.82f).translationY(dp(10) * dir).withEndAction {
@@ -1506,8 +1724,8 @@ open class MainActivity : Activity() {
         setMinimized(false)
         editing = true
         userTyped = false
-        backBtn.visibility = View.GONE
-        moreBtn.visibility = View.GONE
+        setRowButtons(false)
+        capsule.liquidPress = 0f
         cancelBtn.visibility = View.VISIBLE
         normalBox.anim(100).alpha(0f).withEndAction { if (editing) normalBox.visibility = View.GONE }.start()
         editBox.visibility = View.VISIBLE
@@ -1531,8 +1749,8 @@ open class MainActivity : Activity() {
         imm.hideSoftInputFromWindow(edit.windowToken, 0)
         edit.clearFocus()
         edit.isFocusableInTouchMode = false
-        backBtn.visibility = View.VISIBLE
-        moreBtn.visibility = View.VISIBLE
+        setRowButtons(true)
+        capsule.liquidPress = 0.025f
         cancelBtn.visibility = View.GONE
         editBox.anim(100).alpha(0f).withEndAction { if (!editing) editBox.visibility = View.GONE }.start()
         normalBox.visibility = View.VISIBLE
@@ -2112,6 +2330,8 @@ open class MainActivity : Activity() {
             ),
             listOf(
                 item("툴바 가리기", R.drawable.ic_collapse) { setMinimized(true) },
+                item(if (topBar) "하단 탭 막대 표시" else "상단 주소 막대 표시", if (topBar) R.drawable.ic_down else R.drawable.ic_up) { setTopBar(!topBar) },
+                item("툴바 사용자화", R.drawable.ic_pencil) { openToolbarEditor() },
                 if (t.desktop) item("모바일 웹 사이트 요청", R.drawable.ic_phone) { toggleDesktop(t) }
                 else item("데스크탑 웹 사이트 요청", R.drawable.ic_desktop) { toggleDesktop(t) },
                 item("웹 사이트 설정", R.drawable.ic_sliders) { openSiteSettings(t) },
@@ -2194,7 +2414,7 @@ open class MainActivity : Activity() {
         if (t.hasStart && !t.showStart) items += item("시작 페이지", R.drawable.ic_star) { t.showStart = true; syncUi(); updateOverlays() }
         if (items.isEmpty()) return
         haptic()
-        showMenu(backBtn, listOf(items))
+        showMenu(backView ?: capsule, listOf(items))
     }
 
     private fun showLinkMenu(link: String?, image: String?) {
@@ -2691,8 +2911,9 @@ open class MainActivity : Activity() {
                 switchRow("웹 사이트 색상 표시", settings.siteColor) { settings.siteColor = it; applyStatusColor() })
             settingsGroup(b, "탭", null,
                 settingRow("탭 막대 위치", if (topBar) "상단" else "하단", chevron = true) { v ->
-                    choiceMenu(v, listOf("하단 탭 막대", "상단 (단일 탭)"), if (topBar) 1 else 0) { setTopBar(it == 1); render() }
+                    choiceMenu(v, listOf("하단", "상단"), if (topBar) 1 else 0) { setTopBar(it == 1); render() }
                 },
+                settingRow("툴바 사용자화", if (classic) "클래식" else "간결", chevron = true) { openToolbarEditor() },
                 settingRow("탭 닫기", when (settings.autoCloseDays) { 1 -> "하루 후"; 7 -> "일주일 후"; 30 -> "한 달 후"; else -> "수동으로" }, chevron = true) { v ->
                     val days = listOf(0, 1, 7, 30)
                     choiceMenu(v, listOf("수동으로", "하루 후", "일주일 후", "한 달 후"), days.indexOf(settings.autoCloseDays).coerceAtLeast(0)) {
@@ -2749,6 +2970,220 @@ open class MainActivity : Activity() {
         if (minimized) setMinimized(false)
         applyLayout()
         applyStatusColor()
+        // 새 위치에서 유리 바가 미끄러져 들어옴
+        if (!overviewShowing) {
+            barHolder.alpha = 0f
+            barHolder.translationY = barTy() + dp(46) * (if (v) -1 else 1)
+            barHolder.anim(560, Spring(0.78f)).alpha(1f).translationY(barTy()).start()
+        }
+    }
+
+    internal fun setBarStyle(style: Int) {
+        if (settings.barStyle == style) return
+        settings.barStyle = style
+        if (minimized) setMinimized(false)
+        rebuildToolbar()
+        barHolder.translationY = barTy()
+    }
+
+    // ════════════════════════════════ 툴바 사용자화 ════════════════════════════════
+
+    /** 위치(상단/하단), 스타일(간결/클래식), 버튼 추가·제거·순서 변경. 바뀔 때마다 실제 툴바와 미리보기가 즉시 갱신된다 */
+    internal fun openToolbarEditor() {
+        val s = openSheet("툴바 사용자화")
+        lateinit var render: () -> Unit
+        fun current() = if (classic) settings.classicItems else settings.compactItems
+        fun save(list: List<String>) {
+            if (classic) settings.classicItems = list else settings.compactItems = list
+            rebuildToolbar()
+            barHolder.translationY = barTy()
+            render()
+        }
+        fun buttonCount(list: List<String>) = list.count { it != Settings.ADDRESS }
+        val limit = { if (classic) Settings.MAX_CLASSIC else Settings.MAX_COMPACT }
+
+        s.left.text = "재설정"
+        s.left.visibility = View.VISIBLE
+        s.left.setOnClickListener {
+            if (classic) settings.classicItems = Settings.DEFAULT_CLASSIC else settings.compactItems = Settings.DEFAULT_COMPACT
+            rebuildToolbar(); barHolder.translationY = barTy(); render(); haptic()
+        }
+
+        render = {
+            val y = s.scroll.scrollY
+            val b = s.body
+            b.removeAllViews()
+            b.addView(toolbarPreview(), llp(MATCH, dpi(210)).apply { leftMargin = dpi(16); rightMargin = dpi(16); topMargin = dpi(6) })
+
+            fun check(label: String, on: Boolean, action: () -> Unit) =
+                settingRow(label, trailing = if (on) icon(R.drawable.ic_check, pal.blue, dpi(18)) else null) { action(); render(); haptic() }
+            settingsGroup(b, "위치", null,
+                check("하단", !topBar) { setTopBar(false) },
+                check("상단", topBar) { setTopBar(true) })
+            settingsGroup(b, "스타일",
+                if (classic) "주소창과 버튼 줄이 분리됩니다. 상단 위치에서는 주소창이 위, 툴바가 아래에 놓입니다."
+                else "주소창 양옆에 유리 버튼을 둡니다. 버튼이 많을수록 주소창이 좁아집니다.",
+                check("간결", !classic) { setBarStyle(0) },
+                check("클래식", classic) { setBarStyle(1) })
+
+            val list = current().toMutableList()
+            b.addView(TextView(this).apply {
+                text = "툴바에 있는 항목"; sp(13f); setTextColor(pal.label2); setPadding(dpi(32), dpi(20), dpi(32), dpi(7))
+            })
+            b.addView(toolListBox(list) { save(it) })
+            b.addView(TextView(this).apply {
+                text = "≡ 를 끌어서 순서를 바꿉니다. 주소창과 더 보기(···)는 뺄 수 없습니다."
+                sp(13f); setTextColor(pal.label2); setPadding(dpi(32), dpi(7), dpi(32), 0); setLineSpacing(0f, 1.1f)
+            })
+
+            val full = buttonCount(list) >= limit()
+            val avail = Settings.TOOL_IDS.filter { it !in list }
+            val rows = avail.map { id ->
+                val tl = toolOf(id)
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dpi(16), 0, dpi(16), 0); minimumHeight = dpi(48)
+                    background = ripple(pal.ripple, ColorDrawable(Color.WHITE))
+                    alpha = if (full) 0.4f else 1f
+                    addView(roundSign(true), llp(dpi(22), dpi(22)).apply { marginEnd = dpi(14) })
+                    addView(icon(tl.icon, pal.label, dpi(20)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(12) })
+                    addView(TextView(context).apply { text = tl.label; sp(16f); setTextColor(pal.label) }, llp(0, WRAP, 1f))
+                    setOnClickListener {
+                        if (full) { toast("버튼은 최대 ${limit()}개까지 넣을 수 있습니다"); return@setOnClickListener }
+                        val l = current().toMutableList()
+                        val at = l.indexOf(Settings.MORE).let { if (it < 0) l.size else it }
+                        l.add(at, id)
+                        haptic()
+                        save(l)
+                    }
+                }
+            }
+            if (rows.isNotEmpty()) settingsGroup(b, "추가할 수 있는 항목",
+                if (classic) "클래식 툴바에는 최대 ${Settings.MAX_CLASSIC}개를 넣을 수 있습니다." else "간결 스타일에서는 주소창 옆에 최대 ${Settings.MAX_COMPACT}개를 넣을 수 있습니다.",
+                *rows.toTypedArray())
+            s.scroll.post { s.scroll.scrollTo(0, y) }
+        }
+        render()
+    }
+
+    /** 빨간 빼기 / 초록 더하기 원 */
+    private fun roundSign(plus: Boolean) = FrameLayout(this).apply {
+        background = oval(if (plus) (if (pal.dark) 0xFF30D158.toInt() else 0xFF34C759.toInt()) else pal.red)
+        addView(View(context).apply { background = roundRect(Color.WHITE, dp(1)) }, flp(dpi(11), dpi(2), Gravity.CENTER))
+        if (plus) addView(View(context).apply { background = roundRect(Color.WHITE, dp(1)) }, flp(dpi(2), dpi(11), Gravity.CENTER))
+    }
+
+    /** 현재 툴바 항목 목록. 손잡이를 끌면 다른 줄이 비켜나며 순서가 바뀐다 */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun toolListBox(list: MutableList<String>, onChange: (List<String>) -> Unit): View {
+        val rowH = dpi(48)
+        val box = FrameLayout(this).apply { background = roundRect(pal.cell, dp(12)); clipChildren = false; clipToPadding = false }
+        val rows = ArrayList<View>()
+        list.forEachIndexed { i, id ->
+            val tl = toolOf(id)
+            val required = id == Settings.ADDRESS || id == Settings.MORE
+            val row = FrameLayout(this).apply { setBackgroundColor(pal.cell); translationY = (i * rowH).toFloat() }
+            val inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(16), 0, dpi(6), 0) }
+            if (required) inner.addView(View(this), llp(dpi(22), dpi(22)).apply { marginEnd = dpi(14) })
+            else inner.addView(roundSign(false).apply {
+                setOnClickListener { haptic(); onChange(list.filter { it != id }) }
+            }, llp(dpi(22), dpi(22)).apply { marginEnd = dpi(14) })
+            inner.addView(icon(tl.icon, if (id == Settings.ADDRESS) pal.label2 else pal.label, dpi(20)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(12) })
+            inner.addView(TextView(this).apply { text = tl.label; sp(16f); setTextColor(pal.label) }, llp(0, WRAP, 1f))
+            val handle = TextView(this).apply { text = "≡"; sp(24f); setTextColor(pal.label3); gravity = Gravity.CENTER }
+            inner.addView(handle, llp(dpi(48), MATCH))
+            row.addView(inner, flp(MATCH, MATCH))
+            if (i < list.lastIndex) row.addView(View(this).apply { setBackgroundColor(pal.sep) }, flp(MATCH, max(1, dpi(0.5f)), Gravity.BOTTOM).apply { leftMargin = dpi(52) })
+            box.addView(row, flp(MATCH, rowH))
+            rows += row
+
+            var startY = 0f
+            var target = i
+            handle.setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.parent.requestDisallowInterceptTouchEvent(true)
+                        startY = e.rawY; target = i
+                        row.bringToFront(); row.elevation = dp(8)
+                        row.anim(160).scaleX(1.03f).scaleY(1.03f).start()
+                        haptic()
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = e.rawY - startY
+                        row.translationY = (i * rowH + dy).coerceIn(-rowH * 0.3f, (list.lastIndex + 0.3f) * rowH)
+                        val nt = (i + Math.round(dy / rowH)).coerceIn(0, list.lastIndex)
+                        if (nt != target) {
+                            target = nt
+                            haptic()
+                            rows.forEachIndexed { j, r ->
+                                if (j == i) return@forEachIndexed
+                                val slot = when {
+                                    j in (i + 1)..target -> j - 1
+                                    j in target until i -> j + 1
+                                    else -> j
+                                }
+                                r.anim(220).translationY((slot * rowH).toFloat()).start()
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        row.anim(220).scaleX(1f).scaleY(1f).translationY((target * rowH).toFloat()).withEndAction {
+                            row.elevation = 0f
+                            if (target != i) { val l = list.toMutableList(); l.add(target, l.removeAt(i)); onChange(l) }
+                        }.start()
+                    }
+                }
+                true
+            }
+        }
+        box.layoutParams = llp(MATCH, rowH * list.size).apply { leftMargin = dpi(16); rightMargin = dpi(16) }
+        box.outlineProvider = ViewOutlineProvider.BACKGROUND
+        return box
+    }
+
+    /** 현재 구성 그대로 그린 미리보기 (진짜 유리, 가짜 웹페이지 위) */
+    private fun toolbarPreview(): View {
+        val frame = FrameLayout(this).apply {
+            background = roundRect(pal.cell, dp(16)); outlineProvider = ViewOutlineProvider.BACKGROUND; clipToOutline = true
+        }
+        val bg = SampleBackdrop(this, pal.dark)
+        frame.addView(bg, flp(MATCH, MATCH))
+        fun glass(r: Float) = GlassView(this).apply { cornerRadius = r; tint = pal.glass; dark = pal.dark; backdrop = bg; elevation = dp(6) }
+        fun glyph(res: Int, size: Int, color: Int = pal.label) = ImageView(this).apply {
+            setImageResource(res); imageTintList = ColorStateList.valueOf(color); scaleType = ImageView.ScaleType.CENTER
+            layoutParams = flp(dpi(size), dpi(size), Gravity.CENTER)
+        }
+        val addr = glass(dp(22)).apply {
+            addView(TextView(context).apply {
+                text = "example.com"; sp(14f, medium = true); setTextColor(pal.label); gravity = Gravity.CENTER
+            }, flp(MATCH, MATCH))
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(10), 0, dpi(10), 0); clipChildren = false }
+        if (classic) {
+            row.addView(addr, llp(0, dpi(44), 1f))
+            val tb = glass(dp(22))
+            val inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            settings.classicItems.forEach { id -> inner.addView(glyph(toolOf(id).icon, 40), llp(0, dpi(40), 1f)) }
+            tb.addView(inner, flp(MATCH, MATCH))
+            val tbWrap = FrameLayout(this).apply { setPadding(dpi(10), 0, dpi(10), 0); clipChildren = false }
+            tbWrap.addView(tb, flp(MATCH, dpi(44)))
+            frame.addView(tbWrap, flp(MATCH, dpi(44), Gravity.BOTTOM).apply { bottomMargin = dpi(10) })
+            frame.addView(row, flp(MATCH, dpi(44), if (topBar) Gravity.TOP else Gravity.BOTTOM).apply {
+                if (topBar) topMargin = dpi(10) else bottomMargin = dpi(62)
+            })
+        } else {
+            val items = settings.compactItems
+            val n = items.count { it != Settings.ADDRESS }
+            val size = when { n <= 2 -> 44; n == 3 -> 40; else -> 38 }
+            items.forEachIndexed { i, id ->
+                val v = if (id == Settings.ADDRESS) addr else glass(dp(size / 2f)).apply { addView(glyph(toolOf(id).icon, size)) }
+                row.addView(v, (if (id == Settings.ADDRESS) llp(0, dpi(44), 1f) else llp(dpi(size), dpi(size))).apply { if (i > 0) marginStart = dpi(6) })
+            }
+            frame.addView(row, flp(MATCH, dpi(44), if (topBar) Gravity.TOP else Gravity.BOTTOM).apply {
+                if (topBar) topMargin = dpi(10) else bottomMargin = dpi(10)
+            })
+        }
+        return frame
     }
 
     /** 이 웹 사이트 설정 (가가 메뉴) */
@@ -2887,6 +3322,8 @@ open class MainActivity : Activity() {
         overview.alpha = 0f
         overviewBar.translationY = dp(100)
         barHolder.anim(200).alpha(0f).translationY(dp(30) * (if (topBar) -1 else 1)).withEndAction { barHolder.visibility = View.INVISIBLE }.start()
+        overviewShowing = true
+        updateToolRow()
         applyStatusColor()
         overviewScroll.post {
             val idx = groupTabs().indexOf(active)
@@ -2920,7 +3357,9 @@ open class MainActivity : Activity() {
         if (target !== active) activate(target)
         val thumb = cardThumbs[target]
         barHolder.visibility = View.VISIBLE
-        barHolder.anim(520, Spring(0.8f)).alpha(1f).translationY(if (topBar) 0f else -max(0, imeBottom - navBottom).toFloat()).start()
+        barHolder.anim(520, Spring(0.8f)).alpha(1f).translationY(barTy()).start()
+        overviewShowing = false
+        updateToolRow()
         overviewBar.anim(200).translationY(dp(100)).start()
         val endAll = {
             overview.visibility = View.GONE
@@ -2947,7 +3386,9 @@ open class MainActivity : Activity() {
         activate(t)
         overview.anim(220).alpha(0f).withEndAction { overview.visibility = View.GONE; overviewCards.removeAllViews(); cardThumbs.clear(); applyStatusColor() }.start()
         barHolder.visibility = View.VISIBLE
-        barHolder.anim(480, Spring(0.8f)).alpha(1f).translationY(0f).start()
+        barHolder.anim(480, Spring(0.8f)).alpha(1f).translationY(barTy()).start()
+        overviewShowing = false
+        updateToolRow()
         overviewBar.anim(200).translationY(dp(100)).start()
         root.postDelayed({ startEditing() }, 240)
     }

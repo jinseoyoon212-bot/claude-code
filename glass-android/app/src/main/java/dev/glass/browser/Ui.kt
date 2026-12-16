@@ -52,7 +52,7 @@ class Palette(val dark: Boolean, blur: Boolean) {
     val blue = c(0xFF007AFF, 0xFF0A84FF)
     val red = c(0xFFFF3B30, 0xFFFF453A)
     val ripple = c(0x1A000000, 0x33FFFFFF)
-    val glass = if (blur) c(0xA6FAFAFA, 0x8C252527) else c(0xF0F9F9F9, 0xF0252527)
+    val glass = if (blur) c(0x70F7F7F7, 0x66222224) else c(0xF0F9F9F9, 0xF0252527)
     val menuGlass = if (blur) c(0xD1F6F6F6, 0xC72C2C2E) else c(0xFAF6F6F6, 0xFA2C2C2E)
 }
 
@@ -385,5 +385,42 @@ class TopCropImageView(context: Context) : ImageView(context) {
         val s = max((r - l).toFloat() / d.intrinsicWidth, (b - t).toFloat() / d.intrinsicHeight)
         imageMatrix = Matrix().apply { setScale(s, s) }
         return changed
+    }
+}
+
+/** 툴바 미리보기용 배경: 유리의 굴절과 색 번짐이 잘 보이도록 색과 글줄이 섞인 가짜 웹페이지 */
+class SampleBackdrop(context: Context, private val dark: Boolean) : View(context) {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val w = width.toFloat(); val h = height.toFloat(); val d = resources.displayMetrics.density
+        c.drawColor(if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
+        paint.shader = android.graphics.LinearGradient(0f, 0f, w, h * 0.55f,
+            intArrayOf(0xFF34C759.toInt(), 0xFF0A84FF.toInt(), 0xFFAF52DE.toInt(), 0xFFFF9F0A.toInt()), null,
+            android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, h * 0.42f, paint)
+        paint.shader = null
+        text.color = Color.WHITE; text.textSize = 26 * d
+        c.drawText("Liquid Glass", 18 * d, h * 0.42f - 16 * d, text)
+        // 글줄
+        paint.color = if (dark) 0xFF3A3A3C.toInt() else 0xFF1C1C1E.toInt()
+        var y = h * 0.42f + 18 * d
+        var i = 0
+        while (y < h) {
+            val lw = w * (if (i % 4 == 3) 0.55f else 0.9f) - 18 * d
+            c.drawRoundRect(18 * d, y, 18 * d + lw, y + 7 * d, 3 * d, 3 * d, paint)
+            if (i % 5 == 1) {
+                paint.color = 0xFF0A84FF.toInt()
+                c.drawRoundRect(18 * d, y, 18 * d + lw * 0.35f, y + 7 * d, 3 * d, 3 * d, paint)
+                paint.color = if (dark) 0xFF3A3A3C.toInt() else 0xFF1C1C1E.toInt()
+            }
+            y += 15 * d; i++
+        }
+        // 색 블록 (굴절이 잘 보이게)
+        paint.color = 0xFFFF375F.toInt()
+        c.drawCircle(w * 0.78f, h * 0.78f, 22 * d, paint)
+        paint.color = 0xFFFFD60A.toInt()
+        c.drawRoundRect(w * 0.12f, h * 0.7f, w * 0.34f, h * 0.88f, 10 * d, 10 * d, paint)
     }
 }
