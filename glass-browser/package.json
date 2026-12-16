@@ -1,0 +1,34 @@
+{
+  "name": "glass-browser",
+  "productName": "Glass",
+  "version": "0.1.0",
+  "description": "Chromium(Electron) 기반 리퀴드 글래스 디자인 웹 브라우저",
+  "main": "src/main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "build": {
+    "appId": "dev.glass.browser",
+    "productName": "Glass",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Network"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  }
+}

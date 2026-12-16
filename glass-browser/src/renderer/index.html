@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Glass</title>
+  <link rel="stylesheet" href="glass.css">
+  <link rel="stylesheet" href="browser.css">
+</head>
+<body>
+  <!-- 리퀴드 굴절 필터: backdrop-filter: url(#liquid) 로 유리 뒤 배경을 물결처럼 휘게 만든다 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="liquid" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.006 0.011" numOctaves="2" seed="11" result="noise"/>
+      <feGaussianBlur in="noise" stdDeviation="2.5" result="soft"/>
+      <feDisplacementMap in="SourceGraphic" in2="soft" scale="46" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
+
+  <div class="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+  <header id="chrome">
+    <!-- 1행: 탭 스트립 (창 드래그 영역) -->
+    <div id="tabstrip">
+      <div id="tabs" role="tablist">
+        <div id="tab-indicator" class="glass" aria-hidden="true"></div>
+      </div>
+      <button id="new-tab" class="icon-btn" title="새 탭 (Ctrl+T)">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <div class="drag-fill"></div>
+      <div id="win-controls">
+        <button class="wc" data-act="minimize" title="최소화"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+        <button class="wc" data-act="maximize" title="최대화"><svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="2"/></svg></button>
+        <button class="wc close" data-act="close" title="닫기"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+      </div>
+    </div>
+
+    <!-- 2행: 툴바 -->
+    <div id="toolbar" class="glass">
+      <div class="nav">
+        <button id="back" class="icon-btn" title="뒤로 (Alt+←)" disabled><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <button id="forward" class="icon-btn" title="앞으로 (Alt+→)" disabled><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button id="reload" class="icon-btn" title="새로고침 (Ctrl+R)">
+          <svg class="i-reload" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+          <svg class="i-stop" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <form id="omnibox" class="glass glass-thin" autocomplete="off">
+        <span id="site-icon" aria-hidden="true">
+          <svg class="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+          <svg class="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+          <svg class="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>
+        </span>
+        <input id="address" spellcheck="false" placeholder="검색어 또는 URL 입력" aria-label="주소 및 검색창">
+        <span id="zoom-chip" title="확대/축소 재설정"></span>
+        <div id="progress"><i></i></div>
+      </form>
+
+      <div class="nav">
+        <button id="menu-btn" class="icon-btn" title="메뉴">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="18.5" r="1.2"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 웹페이지가 렌더링되는 유리 카드 -->
+  <main id="viewport">
+    <div id="pages"></div>
+
+    <div id="error" class="glass" role="alert">
+      <div class="err-orb" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5.5 12a10 10 0 0 1 13 0M9 15.5a5 5 0 0 1 6 0M3 3l18 18"/></svg></div>
+      <h2>이 사이트에 연결할 수 없어요</h2>
+      <p id="err-url"></p>
+      <code id="err-code"></code>
+      <button id="err-retry" class="pill">다시 시도</button>
+    </div>
+
+    <form id="findbar" class="glass floating" autocomplete="off">
+      <input id="find-input" placeholder="페이지에서 찾기" spellcheck="false">
+      <span id="find-count">0/0</span>
+      <button type="button" id="find-prev" class="icon-btn" title="이전 (Shift+Enter)"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+      <button type="button" id="find-next" class="icon-btn" title="다음 (Enter)"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+      <button type="button" id="find-close" class="icon-btn" title="닫기 (Esc)"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    </form>
+  </main>
+
+  <!-- 메뉴 팝오버 -->
+  <div id="menu" class="glass floating" role="menu">
+    <button class="mi" data-cmd="newTab"><span>새 탭</span><kbd>Ctrl T</kbd></button>
+    <button class="mi" data-cmd="newWindow"><span>새 창</span><kbd>Ctrl N</kbd></button>
+    <button class="mi" data-cmd="reopenTab"><span>닫은 탭 다시 열기</span><kbd>Ctrl ⇧ T</kbd></button>
+    <hr>
+    <div class="mi zoom-row">
+      <span>확대/축소</span>
+      <div class="zoom-ctl">
+        <button class="icon-btn" data-cmd="zoomOut" title="축소"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+        <output id="zoom-val">100%</output>
+        <button class="icon-btn" data-cmd="zoomIn" title="확대"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+      </div>
+    </div>
+    <button class="mi" data-cmd="find"><span>페이지에서 찾기</span><kbd>Ctrl F</kbd></button>
+    <button class="mi" data-cmd="devtools"><span>개발자 도구</span><kbd>F12</kbd></button>
+    <hr>
+    <div class="mi">
+      <span>테마</span>
+      <div class="seg" id="theme-seg">
+        <button data-theme="system" class="on">시스템</button><button data-theme="light">라이트</button><button data-theme="dark">다크</button>
+      </div>
+    </div>
+    <button class="mi" data-cmd="toggleCalm"><span id="calm-label">배경 애니메이션 멈추기</span></button>
+  </div>
+
+  <template id="tab-tpl">
+    <div class="tab" role="tab">
+      <span class="fav"><img alt=""><i class="spinner"></i></span>
+      <span class="title">새 탭</span>
+      <button class="close icon-btn" title="탭 닫기 (Ctrl+W)"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    </div>
+  </template>
+
+  <script src="browser.js"></script>
+</body>
+</html>
