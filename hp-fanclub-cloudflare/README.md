@@ -8,40 +8,42 @@ hp-fanclub-cloudflare/
 ├─ public/index.html            화면 (프런트엔드)
 ├─ functions/api/[[path]].js    서버 API (로그인, 채팅, 편집, 시험 채점)
 ├─ schema.sql                   D1 테이블 + 샘플 일정/규칙
-└─ wrangler.toml                Cloudflare 설정
+└─ wrangler.toml.example        (명령어 배포용 설정 예시)
 ```
 
-## 배포 (처음 한 번, 약 10분)
+## 배포 — 대시보드만으로 (명령어 없음)
 
-필요한 것: Cloudflare 계정(무료), Node.js 18 이상.
+드래그앤드롭 업로드는 서버 API(Functions)를 지원하지 않아요. **GitHub 연결 방식**으로 하세요.
+(`wrangler.toml` 파일이 없어야 대시보드 설정이 적용돼요. 그래서 `wrangler.toml.example`로 이름을 바꿔 뒀어요.)
 
+1. **데이터베이스 만들기** — dash.cloudflare.com → 왼쪽 *Storage & Databases* → *D1 SQL Database* → *Create Database* → 이름 `hp-fanclub-db`.
+2. **테이블 만들기** — 방금 만든 DB → *Console* 탭 → `schema.sql` 내용 전체를 붙여넣고 *Execute*.
+   (오류가 나면 문장을 `;` 단위로 하나씩 나눠 실행하세요.)
+3. **Pages 프로젝트 만들기** — *Workers & Pages* → *Create application* → *Pages* → *Connect to Git* → GitHub 연결 →
+   저장소 `claude-code` 선택 → *Begin setup*:
+   - Project name: `hp-fanclub`
+   - Production branch: `claude/friendly-clarke-6z22kz` (main에 합쳤다면 `main`)
+   - Framework preset: *None* / Build command: 비워 둠
+   - Build output directory: `public`
+   - Root directory (Advanced): `hp-fanclub-cloudflare`
+   - *Save and Deploy*
+4. **DB 연결** — 프로젝트 → *Settings* → *Bindings* → *Add* → *D1 database* → Variable name `DB`, 데이터베이스 `hp-fanclub-db` → Save.
+5. **관리자 비밀번호** — *Settings* → *Variables and Secrets* → *Add* → Type *Secret*, 이름 `ADMIN_PASSWORD`, 값은 길고 어려운 비밀번호 → Save.
+6. **다시 배포** — *Deployments* → 맨 위 배포의 `⋯` → *Retry deployment*. (4·5번 설정은 새 배포부터 적용돼요.)
+7. `https://hp-fanclub.pages.dev/api/board` 를 열어 JSON이 보이면 성공이에요.
+
+이후에는 브랜치에 코드가 푸시될 때마다 자동으로 다시 배포돼요. 데이터(채팅, 배역, 비밀번호)는 D1에 있어서 그대로 남아요.
+
+### (참고) 명령어로 배포하고 싶을 때
+`wrangler.toml.example`을 `wrangler.toml`로 바꾸고 `database_id`를 채운 뒤:
 ```bash
-cd hp-fanclub-cloudflare
-
-# 1) Cloudflare 로그인
 npx wrangler login
-
-# 2) 데이터베이스 만들기 → 출력된 database_id 를 wrangler.toml 의 database_id 에 붙여넣기
 npx wrangler d1 create hp-fanclub-db
-
-# 3) 테이블과 샘플 데이터 넣기
 npx wrangler d1 execute hp-fanclub-db --remote --file=schema.sql
-
-# 4) Pages 프로젝트 만들기
 npx wrangler pages project create hp-fanclub --production-branch main
-
-# 5) 관리자 비밀번호 저장 (물어보면 입력. 길고 어려운 것으로!)
 npx wrangler pages secret put ADMIN_PASSWORD --project-name hp-fanclub
-
-# 6) 배포
 npx wrangler pages deploy public --project-name hp-fanclub --branch main
 ```
-
-끝나면 `https://hp-fanclub.pages.dev` 주소가 나와요.
-코드를 고친 뒤에는 **6번만** 다시 실행하면 돼요. 데이터(채팅, 배역, 비밀번호)는 D1에 있어서 그대로 남아요.
-
-> 6번 후에 DB 연결 오류(`D1 ... "DB" is missing`)가 나오면: 대시보드 → Workers & Pages → hp-fanclub →
-> Settings → Bindings → **D1 database** 에서 변수명 `DB`, 데이터베이스 `hp-fanclub-db` 를 추가하고 다시 배포하세요.
 
 ## 처음 사용하는 순서
 

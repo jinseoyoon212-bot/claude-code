@@ -1,4 +1,3 @@
--- Harry Potter fan club — D1 schema (safe to run more than once)
 CREATE TABLE IF NOT EXISTS meetings(
   id TEXT PRIMARY KEY, title TEXT NOT NULL, day TEXT NOT NULL, hhmm TEXT NOT NULL,
   place TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT 'Yellow');
@@ -12,7 +11,6 @@ CREATE TABLE IF NOT EXISTS chat(
 CREATE TABLE IF NOT EXISTS sessions(th TEXT PRIMARY KEY, kind TEXT NOT NULL, char_id TEXT, member TEXT, exp INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS throttle(k TEXT PRIMARY KEY, n INTEGER NOT NULL, ts INTEGER NOT NULL);
 
--- Sample starting content (edit it on the site afterwards)
 INSERT OR IGNORE INTO meetings VALUES('m1','Yule Ball night','2026-12-19','19:00','Great Hall Café, 2F','Costume party + Butterbeer. Dress robes encouraged.','Yellow');
 INSERT OR IGNORE INTO meetings VALUES('m2','Book club','2027-01-09','15:00','City library room B','Philosopher''s Stone, chapters 1–6.','Mint');
 INSERT OR IGNORE INTO meetings VALUES('m3','Movie night','2027-01-23','18:30','Room of Requirement (host TBA)','Chamber of Secrets, extended cut.','Blue');
