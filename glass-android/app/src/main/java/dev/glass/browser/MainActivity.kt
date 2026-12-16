@@ -1,15 +1,21 @@
 package dev.glass.browser
 
+import android.Manifest
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.LayoutTransition
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
+import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -19,19 +25,28 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.Editable
+import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.format.DateUtils
+import android.text.format.Formatter
+import android.util.Rational
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -45,15 +60,24 @@ import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
 import android.view.WindowInsetsController
+import android.view.animation.LinearInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.HttpAuthHandler
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -63,23 +87,30 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 /**
  * iOS 26 Safari 와 같은 구조·동작의 UI. 페이지 렌더링만 Android System WebView(Chromium).
+ * 개인 정보 보호 브라우징은 별도 프로세스의 [PrivateActivity] 가 같은 코드를 독립된 쿠키/저장소로 실행.
  */
-class MainActivity : Activity() {
+open class MainActivity : Activity() {
 
     companion object {
         private const val REQ_FILE = 41
+        private const val REQ_PERM = 42
+        private const val SSL_ERROR = -1000
+        const val EXTRA_NEW_TAB = "glass.newTab"
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private val TEXT_ZOOMS = intArrayOf(50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300)
@@ -87,6 +118,8 @@ class MainActivity : Activity() {
         private const val THEME_JS = "(function(){var m=document.querySelector('meta[name=\"theme-color\"]');" +
             "var c=m&&m.content;if(!c){var b=document.body||document.documentElement;c=getComputedStyle(b).backgroundColor;}return c;})()"
     }
+
+    protected open val isPrivate = false
 
     inner class Tab(val webView: WebView) {
         var url = ""
@@ -103,30 +136,57 @@ class MainActivity : Activity() {
         var desktop = false
         var textZoom = 100
         var themeColor: Int? = null
+        var group = ""
+        var lastViewed = System.currentTimeMillis()
+        @Volatile var pageHost = ""
+        val blocked = AtomicInteger()
+        var readerAvailable = false
+        var reader = false
+        var readerJson: JSONObject? = null
+        var ssl: SslErrorHandler? = null
+        var sslDetail = ""
     }
 
     private class MItem(val label: String, val icon: Int, val enabled: Boolean = true,
                         val destructive: Boolean = false, val action: () -> Unit)
 
+    /** iOS 알림 버튼. style: 0 = 기본, 1 = 굵게(선호), 2 = 파괴적 */
+    internal class ABtn(val label: String, val style: Int = 0, val action: (List<String>) -> Unit = {})
+
+    private class SheetUi(val layer: FrameLayout, val head: LinearLayout, val title: TextView,
+                          val left: TextView, val body: LinearLayout, val scroll: ScrollView)
+
     private lateinit var pal: Palette
     private lateinit var store: Store
+    private lateinit var settings: Settings
     internal val tabs = mutableListOf<Tab>()
     internal var active: Tab? = null
-    private val closedUrls = ArrayList<String>()
+    private val groups = mutableListOf<String>()
+    private var currentGroup = ""
+    private val closedTabs = ArrayList<Store.Site>()
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    @Volatile private var blockTrackers = true
+    private val blockedSession = AtomicInteger()
 
     // ── 뷰 ──
     private lateinit var root: FrameLayout
     private lateinit var content: FrameLayout
     private lateinit var pages: FrameLayout
+    private lateinit var readerView: WebView
+    private var readerFor: Tab? = null
     private lateinit var statusStrip: View
     private lateinit var startPage: ScrollView
     private lateinit var startList: LinearLayout
     private lateinit var suggestScroll: ScrollView
     private lateinit var suggestList: LinearLayout
     private lateinit var errorView: LinearLayout
+    private lateinit var errorIcon: ImageView
+    private lateinit var errorTitle: TextView
     private lateinit var errorDescText: TextView
+    private lateinit var errorButtons: LinearLayout
+    private lateinit var ptr: GlassView
+    private lateinit var ptrIcon: ImageView
 
     private lateinit var barHolder: FrameLayout
     private lateinit var fullRow: LinearLayout
@@ -153,11 +213,18 @@ class MainActivity : Activity() {
     private lateinit var overview: FrameLayout
     private lateinit var overviewScroll: ScrollView
     private lateinit var overviewGrid: LinearLayout
+    private lateinit var overviewCards: LinearLayout
+    private lateinit var overviewSearch: EditText
     private lateinit var overviewBar: LinearLayout
     private lateinit var overviewTitle: TextView
+    private lateinit var overviewPlus: GlassView
     private val cardThumbs = LinkedHashMap<Tab, View>()
 
-    private var layer: FrameLayout? = null
+    private var menuLayer: FrameLayout? = null
+    private var sheetLayer: FrameLayout? = null
+    private var alertLayer: FrameLayout? = null
+    private var alertCard: View? = null
+    private var alertCancel: (() -> Unit)? = null
 
     // ── 상태 ──
     private var editing = false
@@ -170,49 +237,71 @@ class MainActivity : Activity() {
     private var imeBottom = 0
     private var scrollAcc = 0
     private val lastTouch = PointF()
-    private val lastTouchRoot = PointF()
     private val overlayWanted = HashMap<View, Boolean>()
     private var suggestTask: Runnable? = null
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var permCallback: ((Boolean) -> Unit)? = null
     private var mobileUA = ""
     private var desktopUA = ""
+    private var chromeVersion = ""
+    private var tts: TextToSpeech? = null
+    private var speaking = false
+    private var refreshing = false
+    private var spin: ObjectAnimator? = null
     private val imm by lazy { getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager }
 
     private fun flp(w: Int, h: Int, g: Int = Gravity.NO_GRAVITY) = FrameLayout.LayoutParams(w, h, g)
     private fun llp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
     private fun haptic() = root.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     private val overviewOpen get() = overview.visibility == View.VISIBLE
+    private val topBar get() = settings.topBar
+    private val barArea get() = dpi(66)
+    private fun groupTabs() = tabs.filter { it.group == currentGroup }
+    private fun defaultGroupName() = if (isPrivate) "개인 정보 보호" else "${tabs.count { it.group.isEmpty() }}개의 탭"
+    private fun groupLabel(g: String = currentGroup) = if (g.isEmpty()) defaultGroupName() else g
 
     // ════════════════════════════════ 생명주기 ════════════════════════════════
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        pal = Palette(dark, Build.VERSION.SDK_INT >= 31)
-        store = Store(this)
+        pal = Palette(dark || isPrivate, Build.VERSION.SDK_INT >= 31)
+        store = Store(this).apply { persist = !isPrivate }
+        settings = Settings(this)
+        blockTrackers = settings.preventTracking
+        if (isPrivate && Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
 
         val defaultUA = runCatching { WebSettings.getDefaultUserAgent(this) }.getOrNull().orEmpty()
         mobileUA = defaultUA.replace("; wv", "").replace(Regex(" Version/[\\d.]+"), "")
-        val chrome = Regex("Chrome/([\\d.]+)").find(defaultUA)?.groupValues?.get(1) ?: "131.0.0.0"
-        desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chrome Safari/537.36"
+        chromeVersion = Regex("Chrome/([\\d.]+)").find(defaultUA)?.groupValues?.get(1) ?: ""
+        desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" +
+            chromeVersion.ifEmpty { "131.0.0.0" } + " Safari/537.36"
+        runCatching { CookieManager.getInstance().setAcceptCookie(!settings.blockAllCookies) }
 
         buildUi()
         setupWindow()
-        restoreTabs()
-        handleIntent(intent)
-        if (tabs.isEmpty()) newTab()
-        if (active == null) activate(tabs.first())
+        if (!isPrivate) restoreTabs()
+        handleIntent(intent, fresh = true)
+        if (tabs.isEmpty()) newTab(focus = isPrivate)
+        if (active == null) activate(groupTabs().firstOrNull() ?: tabs.first())
+        applyLayout()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleIntent(intent)
+        handleIntent(intent, fresh = false)
     }
 
-    private fun handleIntent(intent: Intent?) {
-        val data = intent?.data ?: return
+    private fun handleIntent(intent: Intent?, fresh: Boolean) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_NEW_TAB, false) && !fresh) {
+            if (overviewOpen) closeOverview(null, animate = false)
+            if (active?.showStart != true) newTab(focus = true) else root.post { startEditing() }
+            return
+        }
+        val data = intent.data ?: return
         if (intent.action == Intent.ACTION_VIEW && data.scheme in listOf("http", "https")) {
             if (overviewOpen) closeOverview(null, animate = false)
             newTab(data.toString())
@@ -223,6 +312,7 @@ class MainActivity : Activity() {
         super.onPause()
         saveTabs()
         store.save()
+        settings.blockedTotal = settings.blockedTotal + blockedSession.getAndSet(0)
         CookieManager.getInstance().flush()
         tabs.forEach { it.webView.onPause() }
     }
@@ -233,19 +323,32 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        tts?.shutdown()
         tabs.forEach { it.webView.destroy() }
+        if (::readerView.isInitialized) readerView.destroy()
         super.onDestroy()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // 전체화면 동영상 재생 중 홈으로 나가면 PIP
+        if (customView != null) runCatching {
+            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+        }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val t = active
         when {
+            alertLayer != null -> dismissAlert(false)
             customView != null -> hideCustomView()
-            layer != null -> dismissLayer()
+            menuLayer != null -> dismissMenu()
+            sheetLayer != null -> dismissSheet()
             finding -> closeFind()
             overviewOpen -> closeOverview(active)
             editing -> stopEditing()
+            t != null && t.reader -> exitReader(t)
             minimized -> setMinimized(false)
             t != null && canBack(t) -> goBack()
             else -> moveTaskToBack(true)
@@ -260,6 +363,14 @@ class MainActivity : Activity() {
         } else super.onActivityResult(requestCode, resultCode, data)
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == REQ_PERM) {
+            val ok = grantResults.isNotEmpty() && grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            permCallback?.invoke(ok)
+            permCallback = null
+        } else super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         root.post {
@@ -268,7 +379,29 @@ class MainActivity : Activity() {
         }
     }
 
-    // ════════════════════════════════ 창 / 인셋 ════════════════════════════════
+    /** 하드웨어 키보드 단축키 (Safari 와 동일한 조합) */
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.action == KeyEvent.ACTION_DOWN && e.isCtrlPressed) {
+            val t = active
+            val handled = when (e.keyCode) {
+                KeyEvent.KEYCODE_T -> { if (e.isShiftPressed) reopenClosed() else newTab(focus = true); true }
+                KeyEvent.KEYCODE_W -> { t?.let { closeTab(it) }; true }
+                KeyEvent.KEYCODE_L -> { startEditing(); true }
+                KeyEvent.KEYCODE_R -> { reloadOrStop(); true }
+                KeyEvent.KEYCODE_F -> { openFind(); true }
+                KeyEvent.KEYCODE_D -> { t?.let { toggleFavorite(it) }; true }
+                KeyEvent.KEYCODE_TAB -> { swipeTab(if (e.isShiftPressed) -1 else 1); true }
+                KeyEvent.KEYCODE_LEFT_BRACKET -> { goBack(); true }
+                KeyEvent.KEYCODE_RIGHT_BRACKET -> { goForward(); true }
+                KeyEvent.KEYCODE_BACKSLASH -> { if (overviewOpen) closeOverview(active) else openOverview(); true }
+                else -> false
+            }
+            if (handled) return true
+        }
+        return super.dispatchKeyEvent(e)
+    }
+
+    // ════════════════════════════════ 창 / 인셋 / 배치 ════════════════════════════════
 
     @Suppress("DEPRECATION")
     private fun setupWindow() {
@@ -325,31 +458,59 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 탭 막대 위치(하단 / 상단) 적용 */
+    internal fun applyLayout() {
+        val g = if (topBar) Gravity.TOP else Gravity.BOTTOM
+        (barHolder.layoutParams as FrameLayout.LayoutParams).gravity = g
+        (fullRow.layoutParams as FrameLayout.LayoutParams).gravity = g
+        (findRow.layoutParams as FrameLayout.LayoutParams).gravity = g
+        (miniBar.layoutParams as FrameLayout.LayoutParams).gravity = g or Gravity.CENTER_HORIZONTAL
+        fullRow.pivotY = if (topBar) 0f else fullRow.height.toFloat()
+        barHolder.requestLayout()
+        applyInsets()
+    }
+
     private fun applyInsets() {
         statusStrip.layoutParams.height = insetTop
         statusStrip.requestLayout()
         val kb = max(0, imeBottom - navBottom)
-        pages.setPadding(0, insetTop, 0, if (editing || finding) 0 else kb)
-        val overlayBottom = max(navBottom, imeBottom) + dpi(84)
-        startList.setPadding(0, insetTop + dpi(8), 0, overlayBottom)
-        suggestList.setPadding(0, insetTop + dpi(8), 0, overlayBottom)
-        errorView.setPadding(dpi(36), insetTop, dpi(36), navBottom + dpi(80))
-        (barHolder.layoutParams as FrameLayout.LayoutParams).bottomMargin = navBottom + dpi(8)
+        val top = insetTop + if (topBar) barArea else 0
+        val bottomPad = if (topBar || editing || finding) 0 else kb
+        pages.setPadding(0, top, 0, bottomPad)
+        readerView.setPadding(0, 0, 0, 0)
+        (readerView.layoutParams as FrameLayout.LayoutParams).apply { topMargin = top; bottomMargin = bottomPad }
+        readerView.requestLayout()
+        val overlayBottom = if (topBar) max(navBottom, imeBottom) + dpi(16) else max(navBottom, imeBottom) + dpi(84)
+        startList.setPadding(0, top + dpi(8), 0, overlayBottom)
+        suggestList.setPadding(0, top + dpi(8), 0, overlayBottom)
+        errorView.setPadding(dpi(36), top, dpi(36), navBottom + dpi(80))
+        val bl = barHolder.layoutParams as FrameLayout.LayoutParams
+        if (topBar) { bl.topMargin = insetTop + dpi(8); bl.bottomMargin = 0 } else { bl.topMargin = 0; bl.bottomMargin = navBottom + dpi(8) }
         barHolder.requestLayout()
+        (ptr.layoutParams as FrameLayout.LayoutParams).topMargin = top + dpi(10)
+        ptr.requestLayout()
         (overviewBar.layoutParams as FrameLayout.LayoutParams).bottomMargin = navBottom + dpi(8)
         overviewBar.requestLayout()
-        overviewGrid.setPadding(0, insetTop + dpi(16), 0, navBottom + dpi(90))
+        overviewGrid.setPadding(0, insetTop + dpi(12), 0, navBottom + dpi(90))
         applyImeOffset()
     }
 
     private fun applyImeOffset() {
-        if (overviewOpen) return
         val kb = max(0, imeBottom - navBottom)
+        alertCard?.translationY = -kb / 2f
+        if (overviewOpen) return
+        if (topBar) {
+            barHolder.translationY = 0f
+            barHolder.visibility = View.VISIBLE
+            return
+        }
         barHolder.translationY = -kb.toFloat()
         // 웹페이지 입력창에 타이핑 중이면 바가 입력창을 가리지 않도록 숨김 (Safari 와 동일)
-        val typingInPage = kb > dpi(80) && !editing && !finding
+        val typingInPage = kb > dpi(80) && !editing && !finding && alertLayer == null
         barHolder.visibility = if (typingInPage) View.INVISIBLE else View.VISIBLE
     }
+
+    private fun readerTheme() = settings.readerTheme.let { if (it < 0) (if (pal.dark) 3 else 0) else it }
 
     private fun applyStatusColor() {
         val t = active
@@ -359,7 +520,9 @@ class MainActivity : Activity() {
             editing && userTyped && edit.text.isNotEmpty() -> pal.bg
             editing || t.showStart -> pal.startBg
             t.errorCode != null -> pal.bg
-            else -> t.themeColor ?: Color.WHITE
+            t.reader -> Color.parseColor(Reader.THEMES[readerTheme()].second)
+            topBar -> pal.startBg
+            else -> (if (settings.siteColor) t.themeColor else null) ?: Color.WHITE
         }
         statusStrip.setBackgroundColor(color)
         setLightStatusBar(Color.luminance(color) > 0.5f)
@@ -396,6 +559,11 @@ class MainActivity : Activity() {
         pressable(0.84f)
     }
 
+    private fun icon(res: Int, tint: Int, size: Int) = ImageView(this).apply {
+        setImageResource(res); imageTintList = ColorStateList.valueOf(tint); scaleType = ImageView.ScaleType.FIT_CENTER
+        layoutParams = llp(size, size)
+    }
+
     private fun buildUi() {
         root = FrameLayout(this).apply { setBackgroundColor(pal.grouped); clipChildren = false }
         content = FrameLayout(this)
@@ -404,18 +572,22 @@ class MainActivity : Activity() {
         pages = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
         content.addView(pages, flp(MATCH, MATCH))
 
-        errorView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(pal.bg)
+        readerView = WebView(this).apply {
             visibility = View.GONE
-            isClickable = true
+            settings.javaScriptEnabled = true
+            setBackgroundColor(Color.TRANSPARENT)
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val t = active ?: return true
+                    exitReader(t)
+                    navigate(request.url.toString())
+                    return true
+                }
+            }
         }
-        errorView.addView(TextView(this).apply {
-            text = "페이지를 열 수 없음"; sp(24f, bold = true); setTextColor(pal.label); gravity = Gravity.CENTER
-        })
-        errorDescText = TextView(this).apply { sp(16f); setTextColor(pal.label2); gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0); setLineSpacing(0f, 1.15f) }
-        errorView.addView(errorDescText)
+        content.addView(readerView, flp(MATCH, MATCH))
+
+        buildErrorView()
         content.addView(errorView, flp(MATCH, MATCH))
 
         startPage = ScrollView(this).apply { setBackgroundColor(pal.startBg); clipToPadding = false; isVerticalScrollBarEnabled = false; visibility = View.GONE }
@@ -434,16 +606,40 @@ class MainActivity : Activity() {
         statusStrip = View(this)
         content.addView(statusStrip, flp(MATCH, 0, Gravity.TOP))
 
+        // 당겨서 새로고침 표시
+        ptr = GlassView(this).apply { cornerRadius = dp(20); tint = pal.menuGlass; dark = pal.dark; backdrop = content; elevation = dp(10); alpha = 0f; visibility = View.GONE }
+        ptrIcon = ImageView(this).apply { setImageResource(R.drawable.ic_reload); imageTintList = ColorStateList.valueOf(pal.label); scaleType = ImageView.ScaleType.CENTER }
+        ptr.addView(ptrIcon, flp(MATCH, MATCH))
+        root.addView(ptr, flp(dpi(40), dpi(40), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+
         buildBar()
         root.addView(barHolder, flp(MATCH, WRAP, Gravity.BOTTOM))
         setContentView(root)
+    }
+
+    private fun buildErrorView() {
+        errorView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(pal.bg)
+            visibility = View.GONE
+            isClickable = true
+        }
+        errorIcon = ImageView(this).apply { setImageResource(R.drawable.ic_warning); imageTintList = ColorStateList.valueOf(pal.label2); scaleType = ImageView.ScaleType.FIT_CENTER }
+        errorView.addView(errorIcon, llp(dpi(56), dpi(56)).apply { bottomMargin = dpi(14) })
+        errorTitle = TextView(this).apply { sp(24f, bold = true); setTextColor(pal.label); gravity = Gravity.CENTER }
+        errorView.addView(errorTitle)
+        errorDescText = TextView(this).apply { sp(16f); setTextColor(pal.label2); gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0); setLineSpacing(0f, 1.15f) }
+        errorView.addView(errorDescText)
+        errorButtons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dpi(26), 0, 0) }
+        errorView.addView(errorButtons, llp(MATCH, WRAP))
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun buildBar() {
         barHolder = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
 
-        // ─── 기본 바: [‹] [ AA  도메인  ↻ ] [···] ───
+        // ─── 기본 바: [‹] [ 가가  도메인  ↻ ] [···] ───
         fullRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -477,14 +673,15 @@ class MainActivity : Activity() {
         normalBox.addView(domainBox, llp(0, MATCH, 1f))
         normalBox.addView(reloadBtn, llp(dpi(42), dpi(42)))
 
-        // 주소창 제스처: 탭 = 입력, 좌우 = 탭 전환, 위로 = 모든 탭, 길게 = 복사/붙여넣기
+        // 주소창 제스처: 탭 = 입력, 좌우 = 탭 전환, 바깥쪽 = 모든 탭, 길게 = 복사/붙여넣기
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapUp(e: MotionEvent): Boolean { startEditing(); return true }
             override fun onLongPress(e: MotionEvent) { haptic(); showAddressMenu() }
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
                 if (abs(vx) > abs(vy) * 1.2f && abs(vx) > dp(350)) { swipeTab(if (vx < 0) 1 else -1); return true }
-                if (vy < -dp(500) && abs(vy) > abs(vx)) { openOverview(); return true }
+                val outward = if (topBar) vy > dp(500) else vy < -dp(500)
+                if (outward && abs(vy) > abs(vx)) { openOverview(); return true }
                 return false
             }
         })
@@ -494,9 +691,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dpi(16), 0, dpi(8), 0); visibility = View.GONE
         }
-        editBox.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_search); imageTintList = ColorStateList.valueOf(pal.label2); scaleType = ImageView.ScaleType.FIT_CENTER
-        }, llp(dpi(17), dpi(17)).apply { marginEnd = dpi(8) })
+        editBox.addView(icon(R.drawable.ic_search, pal.label2, dpi(17)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(8) })
         clearBtn = FrameLayout(this).apply {
             addView(View(context).apply { background = oval(pal.label3) }, flp(dpi(18), dpi(18), Gravity.CENTER))
             addView(ImageView(context).apply {
@@ -512,8 +707,9 @@ class MainActivity : Activity() {
             setTextColor(pal.label)
             setHintTextColor(pal.label2)
             hint = PLACEHOLDER
-            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                (if (isPrivate) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setPadding(0, 0, 0, 0)
             isFocusableInTouchMode = false
             highlightColor = (pal.blue and 0x00FFFFFF) or 0x55000000
@@ -551,7 +747,7 @@ class MainActivity : Activity() {
         fullRow.addView(capsule, llp(0, dpi(50), 1f))
         fullRow.addView(moreBtn, llp(dpi(50), dpi(50)).apply { marginStart = dpi(8) })
         fullRow.addView(cancelBtn, llp(dpi(50), dpi(50)).apply { marginStart = dpi(8) })
-        fullRow.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> v.pivotX = v.width / 2f; v.pivotY = v.height.toFloat() }
+        fullRow.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> v.pivotX = v.width / 2f; v.pivotY = if (topBar) 0f else v.height.toFloat() }
         barHolder.addView(fullRow, flp(MATCH, dpi(50), Gravity.BOTTOM))
 
         // ─── 스크롤 시 축소된 주소 알약 ───
@@ -567,9 +763,7 @@ class MainActivity : Activity() {
         }
         val findCapsule = GlassView(this).apply { cornerRadius = dp(25); tint = pal.glass; dark = pal.dark; backdrop = content; elevation = dp(8) }
         val findInner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(16), 0, dpi(4), 0) }
-        findInner.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_search); imageTintList = ColorStateList.valueOf(pal.label2); scaleType = ImageView.ScaleType.FIT_CENTER
-        }, llp(dpi(17), dpi(17)).apply { marginEnd = dpi(8) })
+        findInner.addView(icon(R.drawable.ic_search, pal.label2, dpi(17)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(8) })
         findCount = TextView(this).apply { sp(13f); setTextColor(pal.label2); setPadding(dpi(4), 0, dpi(2), 0) }
         findInput = EditText(this).apply {
             background = null; setSingleLine(); textSize = 16f; setTextColor(pal.label); setHintTextColor(pal.label2)
@@ -580,15 +774,15 @@ class MainActivity : Activity() {
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     val q = s?.toString().orEmpty()
-                    if (q.isEmpty()) { active?.webView?.clearMatches(); findCount.text = "" } else active?.webView?.findAllAsync(q)
+                    if (q.isEmpty()) { findTarget()?.clearMatches(); findCount.text = "" } else findTarget()?.findAllAsync(q)
                 }
             })
-            setOnEditorActionListener { _, _, _ -> active?.webView?.findNext(true); true }
+            setOnEditorActionListener { _, _, _ -> findTarget()?.findNext(true); true }
         }
         findInner.addView(findInput, llp(0, MATCH, 1f))
         findInner.addView(findCount)
-        findInner.addView(smallIcon(R.drawable.ic_up) { active?.webView?.findNext(false) }, llp(dpi(40), dpi(40)))
-        findInner.addView(smallIcon(R.drawable.ic_down) { active?.webView?.findNext(true) }, llp(dpi(40), dpi(40)))
+        findInner.addView(smallIcon(R.drawable.ic_up) { findTarget()?.findNext(false) }, llp(dpi(40), dpi(40)))
+        findInner.addView(smallIcon(R.drawable.ic_down) { findTarget()?.findNext(true) }, llp(dpi(40), dpi(40)))
         findCapsule.addView(findInner, flp(MATCH, MATCH))
         val findDone = glassButton(dp(25)) { closeFind() }.apply {
             addView(TextView(context).apply { text = "완료"; sp(16f, bold = true); setTextColor(pal.blue); gravity = Gravity.CENTER; setPadding(dpi(20), 0, dpi(20), 0) }, flp(WRAP, MATCH))
@@ -598,26 +792,55 @@ class MainActivity : Activity() {
         barHolder.addView(findRow, flp(MATCH, dpi(50), Gravity.BOTTOM))
     }
 
+    private fun findTarget(): WebView? = active?.let { if (it.reader) readerView else it.webView }
+
+    private fun searchField(hintText: String, onChange: (String) -> Unit): Pair<LinearLayout, EditText> {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = roundRect(pal.fill, dp(10)); setPadding(dpi(8), 0, dpi(8), 0)
+        }
+        box.addView(icon(R.drawable.ic_search, pal.label2, dpi(16)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(6) })
+        val e = EditText(this).apply {
+            background = null; setSingleLine(); textSize = 16f; setTextColor(pal.label); setHintTextColor(pal.label2)
+            hint = hintText; setPadding(0, 0, 0, 0)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setOnEditorActionListener { v, _, _ -> imm.hideSoftInputFromWindow(v.windowToken, 0); true }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) { onChange(s?.toString().orEmpty().trim()) }
+            })
+        }
+        box.addView(e, llp(0, MATCH, 1f))
+        return box to e
+    }
+
     private fun buildOverview() {
         overview = FrameLayout(this).apply { setBackgroundColor(pal.grouped); visibility = View.GONE; isClickable = true }
         overviewScroll = ScrollView(this).apply { clipToPadding = false; isVerticalScrollBarEnabled = false }
         overviewGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
+        val (searchBox, searchEdit) = searchField("탭 검색") { buildGrid() }
+        overviewSearch = searchEdit
+        overviewGrid.addView(searchBox, llp(MATCH, dpi(38)).apply { leftMargin = dpi(18); rightMargin = dpi(18); bottomMargin = dpi(16) })
+        overviewCards = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
+        overviewGrid.addView(overviewCards, llp(MATCH, WRAP))
         overviewScroll.addView(overviewGrid, flp(MATCH, WRAP))
         overview.addView(overviewScroll, flp(MATCH, MATCH))
 
         // 개요의 유리 버튼은 카드 스크롤 영역을 배경으로 굴절 (자기 자신을 포함하지 않음)
         overviewBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(12), 0, dpi(12), 0); clipChildren = false; clipToPadding = false }
-        val plus = glassCircle(R.drawable.ic_plus, overviewScroll) { newTabFromOverview() }
-        overviewTitle = TextView(this).apply { sp(16f, bold = true); setTextColor(pal.label); gravity = Gravity.CENTER; setPadding(dpi(18), 0, dpi(6), 0) }
+        overviewPlus = glassCircle(R.drawable.ic_plus, overviewScroll) { newTabFromOverview() }
+        overviewPlus.setOnLongClickListener { haptic(); showRecentlyClosed(overviewPlus); true }
+        overviewTitle = TextView(this).apply { sp(16f, bold = true); setTextColor(pal.label); gravity = Gravity.CENTER; setPadding(dpi(18), 0, dpi(6), 0); maxLines = 1 }
         val titleBtn = glassButton(dp(25), overviewScroll) { showOverviewMenu() }
         val titleInner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, dpi(16), 0) }
         titleInner.addView(overviewTitle, llp(WRAP, MATCH))
-        titleInner.addView(ImageView(this).apply { setImageResource(R.drawable.ic_down); imageTintList = ColorStateList.valueOf(pal.label2); scaleType = ImageView.ScaleType.FIT_CENTER }, llp(dpi(14), dpi(14)))
+        titleInner.addView(icon(R.drawable.ic_down, pal.label2, dpi(14)))
         titleBtn.addView(titleInner, flp(WRAP, MATCH))
         val done = glassButton(dp(25), overviewScroll) { closeOverview(active) }.apply {
             addView(TextView(context).apply { text = "완료"; sp(16f, bold = true); setTextColor(pal.blue); gravity = Gravity.CENTER; setPadding(dpi(20), 0, dpi(20), 0) }, flp(WRAP, MATCH))
         }
-        overviewBar.addView(plus, llp(dpi(50), dpi(50)))
+        overviewBar.addView(overviewPlus, llp(dpi(50), dpi(50)))
         overviewBar.addView(View(this), llp(0, 1, 1f))
         overviewBar.addView(titleBtn, llp(WRAP, dpi(50)))
         overviewBar.addView(View(this), llp(0, 1, 1f))
@@ -628,8 +851,9 @@ class MainActivity : Activity() {
     // ════════════════════════════════ 탭 ════════════════════════════════
 
     internal fun newTab(url: String? = null, activate: Boolean = true, focus: Boolean = false,
-                        index: Int = tabs.size, lazy: Boolean = false, popup: Boolean = false): Tab {
+                        index: Int = tabs.size, lazy: Boolean = false, popup: Boolean = false, group: String = currentGroup): Tab {
         val t = Tab(WebView(this))
+        t.group = group
         configureWebView(t)
         tabs.add(index.coerceIn(0, tabs.size), t)
         t.webView.visibility = View.GONE
@@ -637,7 +861,7 @@ class MainActivity : Activity() {
         when {
             url != null -> {
                 t.url = url; t.showStart = false; t.hasStart = false; t.title = hostOf(url)
-                if (!lazy) { t.webView.loadUrl(url); t.loaded = true }
+                if (!lazy) { applySiteSettings(t, url); t.webView.loadUrl(url); t.loaded = true }
             }
             popup -> { t.showStart = false; t.hasStart = false; t.loaded = true }
             else -> t.loaded = true
@@ -650,9 +874,11 @@ class MainActivity : Activity() {
     /** dir: 0 = 즉시, ±1 = 좌우로 미끄러지며 전환 (주소창 스와이프) */
     private fun activate(t: Tab, dir: Int = 0) {
         val prev = active
+        t.lastViewed = System.currentTimeMillis()
+        if (t.group != currentGroup) currentGroup = t.group
         if (prev === t) { syncUi(); updateOverlays(); return }
         active = t
-        if (!t.loaded && t.url.isNotEmpty()) { t.webView.loadUrl(t.url); t.loaded = true }
+        if (!t.loaded && t.url.isNotEmpty()) { applySiteSettings(t, t.url); t.webView.loadUrl(t.url); t.loaded = true }
         val wv = t.webView
         wv.visibility = if (t.showStart) View.INVISIBLE else View.VISIBLE
         wv.bringToFront()
@@ -676,13 +902,17 @@ class MainActivity : Activity() {
     }
 
     private fun closeTab(t: Tab) {
-        val i = tabs.indexOf(t)
-        if (i < 0) return
-        if (!t.showStart && t.url.isNotEmpty()) closedUrls.add(t.url)
-        tabs.removeAt(i)
+        val list = groupTabs()
+        val i = list.indexOf(t)
+        if (!tabs.contains(t)) return
+        if (!t.showStart && t.url.isNotEmpty()) closedTabs.add(Store.Site(t.title.ifBlank { hostOf(t.url) }, t.url))
+        if (closedTabs.size > 20) closedTabs.removeAt(0)
+        t.ssl?.cancel()
+        tabs.remove(t)
         if (t === active) {
             active = null
-            val next = tabs.getOrNull(i) ?: tabs.getOrNull(i - 1)
+            val rest = list.filter { it !== t }
+            val next = rest.getOrNull(i) ?: rest.getOrNull(i - 1)
             if (next != null) activate(next) else newTab()
         }
         pages.removeView(t.webView)
@@ -690,32 +920,55 @@ class MainActivity : Activity() {
         syncUi()
     }
 
+    private fun reopenClosed() {
+        if (closedTabs.isEmpty()) return
+        val s = closedTabs.removeAt(closedTabs.lastIndex)
+        newTab(s.url)
+    }
+
     private fun swipeTab(dir: Int) {
-        val j = tabs.indexOf(active) + dir
+        val list = groupTabs()
+        val j = list.indexOf(active) + dir
         haptic()
         when {
-            j in tabs.indices -> activate(tabs[j], dir)
+            j in list.indices -> activate(list[j], dir)
             dir > 0 -> { val t = newTab(activate = false); activate(t, dir) }   // 마지막 탭에서 왼쪽 → 새 탭
             else -> fullRow.anim(120).translationX(dp(16)).withEndAction { fullRow.anim(520, Spring(0.4f)).translationX(0f).start() }.start()
         }
     }
 
     private fun saveTabs() {
+        if (isPrivate) return
         val arr = JSONArray()
-        tabs.forEach { arr.put(if (it.showStart) "" else it.url) }
+        tabs.forEach { arr.put(JSONObject().put("u", if (it.showStart) "" else it.url).put("g", it.group).put("v", it.lastViewed).put("t", it.title)) }
+        val gs = JSONArray(); groups.forEach { gs.put(it) }
         getSharedPreferences("glass", MODE_PRIVATE).edit()
-            .putString("tabs", arr.toString()).putInt("active", tabs.indexOf(active)).apply()
+            .putString("tabs", arr.toString()).putInt("active", tabs.indexOf(active))
+            .putString("groups", gs.toString()).putString("group", currentGroup).apply()
     }
 
     private fun restoreTabs() {
         val p = getSharedPreferences("glass", MODE_PRIVATE)
+        runCatching { JSONArray(p.getString("groups", "[]")) }.getOrNull()?.let { a -> for (i in 0 until a.length()) groups += a.getString(i) }
+        currentGroup = p.getString("group", "")!!.takeIf { it in groups } ?: ""
         val raw = p.getString("tabs", null) ?: return
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return
+        val activeIdx = p.getInt("active", 0)
+        val days = settings.autoCloseDays
+        val cutoff = if (days > 0) System.currentTimeMillis() - days * 86_400_000L else 0L
+        var restoredActive: Tab? = null
         for (i in 0 until arr.length()) {
-            val u = arr.optString(i)
-            newTab(if (u.isEmpty()) null else u, activate = false, lazy = true)
+            val o = arr.optJSONObject(i)
+            val u = o?.optString("u") ?: arr.optString(i)
+            val g = o?.optString("g").orEmpty().takeIf { it in groups } ?: ""
+            val v = o?.optLong("v") ?: System.currentTimeMillis()
+            if (i != activeIdx && v < cutoff) continue   // 탭 자동 닫기
+            val t = newTab(if (u.isEmpty()) null else u, activate = false, lazy = true, group = g)
+            t.lastViewed = v
+            o?.optString("t")?.takeIf { it.isNotBlank() }?.let { t.title = it }
+            if (i == activeIdx) restoredActive = t
         }
-        (tabs.getOrNull(p.getInt("active", 0)) ?: tabs.firstOrNull())?.let { activate(it) }
+        (restoredActive ?: groupTabs().firstOrNull() ?: tabs.firstOrNull())?.let { activate(it) }
     }
 
     private fun canBack(t: Tab) = t.webView.canGoBack() || (t.hasStart && !t.showStart)
@@ -723,8 +976,10 @@ class MainActivity : Activity() {
 
     private fun goBack() {
         val t = active ?: return
+        if (t.reader) { exitReader(t); return }
         when {
             t.showStart -> {}
+            t.ssl != null -> { t.ssl?.cancel(); t.ssl = null; t.errorCode = null; if (t.webView.canGoBack()) t.webView.goBack() else if (t.hasStart) t.showStart = true; syncUi(); updateOverlays() }
             t.webView.canGoBack() -> t.webView.goBack()
             t.hasStart -> { t.showStart = true; t.errorCode = null; syncUi(); updateOverlays() }
         }
@@ -743,12 +998,26 @@ class MainActivity : Activity() {
 
     // ════════════════════════════════ WebView ════════════════════════════════
 
+    /** 웹 사이트별 설정(페이지 확대/축소, 데스크탑 요청) 을 로드 전에 적용 */
+    private fun applySiteSettings(t: Tab, url: String): Boolean {
+        val host = hostOf(url)
+        val z = settings.zoom(host)
+        if (z != t.textZoom) { t.textZoom = z; t.webView.settings.textZoom = z }
+        val d = settings.desktop(host)
+        if (d != t.desktop) {
+            t.desktop = d
+            t.webView.settings.userAgentString = if (d) desktopUA else mobileUA
+            return true
+        }
+        return false
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun configureWebView(t: Tab) {
         val wv = t.webView
         wv.setBackgroundColor(Color.WHITE)
         with(wv.settings) {
-            javaScriptEnabled = true
+            javaScriptEnabled = settings.javascript
             domStorageEnabled = true
             loadWithOverviewMode = true
             useWideViewPort = true
@@ -756,22 +1025,41 @@ class MainActivity : Activity() {
             displayZoomControls = false
             setSupportZoom(true)
             setSupportMultipleWindows(true)
-            javaScriptCanOpenWindowsAutomatically = true
+            javaScriptCanOpenWindowsAutomatically = !settings.blockPopups
             mediaPlaybackRequiresUserGesture = true
             allowFileAccess = false
+            setGeolocationEnabled(true)
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             if (mobileUA.isNotEmpty()) userAgentString = mobileUA
+            textZoom = settings.defaultZoom
+            if (Build.VERSION.SDK_INT >= 26) safeBrowsingEnabled = settings.safeBrowsing
+            if (isPrivate) { cacheMode = WebSettings.LOAD_NO_CACHE }
         }
-        runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true) }
+        t.textZoom = settings.defaultZoom
+        runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, !settings.preventTracking) }
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
-                if (uri.scheme in listOf("http", "https", "about", "data", "javascript", "blob")) return false
+                if (uri.scheme in listOf("http", "https", "about", "data", "javascript", "blob")) {
+                    if (request.isForMainFrame && applySiteSettings(t, uri.toString())) { view.loadUrl(uri.toString()); return true }
+                    return false
+                }
                 openExternal(uri, view)
                 return true
             }
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val host = request.url.host ?: return null
+                if (request.isForMainFrame) { t.pageHost = host; t.blocked.set(0); return null }
+                if (blockTrackers && Blocker.blocks(host, t.pageHost)) {
+                    t.blocked.incrementAndGet()
+                    blockedSession.incrementAndGet()
+                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
+                return null
+            }
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                if (t.url != url) { t.reader = false; t.readerJson = null; t.readerAvailable = false }
                 t.url = url; t.loading = true; t.errorCode = null; t.themeColor = null
                 if (favicon != null) t.favicon = favicon
                 if (t === active) { syncUi(); updateOverlays() }
@@ -779,10 +1067,11 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) {
                 t.loading = false
                 if (t.errorCode == null) {
-                    store.addVisit(view.title.orEmpty(), url)
+                    if (!isPrivate) store.addVisit(view.title.orEmpty(), url)
                     view.evaluateJavascript(THEME_JS) { r -> t.themeColor = parseCssColor(r); if (t === active) applyStatusColor() }
+                    checkReader(t)
                 }
-                if (t === active) syncUi()
+                if (t === active) { syncUi(); endRefresh() }
             }
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 t.url = url
@@ -794,7 +1083,31 @@ class MainActivity : Activity() {
                 t.errorDesc = error.description?.toString().orEmpty()
                 t.url = request.url.toString()
                 t.title = "페이지를 열 수 없음"
+                if (t === active) { syncUi(); updateOverlays(); endRefresh() }
+            }
+            @SuppressLint("WebViewClientOnReceivedSslError")
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                // Safari 처럼 경고 화면을 보여주고 사용자가 "이 웹 사이트 방문" 을 고른 경우에만 진행
+                t.ssl?.cancel()
+                t.ssl = handler
+                t.sslDetail = when (error.primaryError) {
+                    SslError.SSL_EXPIRED -> "인증서가 만료되었습니다."
+                    SslError.SSL_IDMISMATCH -> "인증서가 다른 웹 사이트용입니다."
+                    SslError.SSL_UNTRUSTED -> "인증서를 발급한 기관을 신뢰할 수 없습니다."
+                    SslError.SSL_NOTYETVALID -> "인증서가 아직 유효하지 않습니다."
+                    SslError.SSL_DATE_INVALID -> "인증서 날짜가 유효하지 않습니다."
+                    else -> "인증서가 유효하지 않습니다."
+                }
+                t.url = error.url
+                t.loading = false
+                t.errorCode = SSL_ERROR
                 if (t === active) { syncUi(); updateOverlays() }
+            }
+            override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String?) {
+                showAlert("로그인", "$host 웹 사이트에 로그인하려면 사용자 이름과 암호를 입력하십시오.",
+                    listOf(ABtn("취소") { handler.cancel() }, ABtn("로그인", 1) { f -> handler.proceed(f[0], f[1]) }),
+                    fields = listOf(Triple("사용자 이름", "", false), Triple("암호", "", true)),
+                    onCancel = { handler.cancel() })
             }
         }
 
@@ -805,12 +1118,12 @@ class MainActivity : Activity() {
             }
             override fun onReceivedTitle(view: WebView, title: String?) {
                 t.title = title.orEmpty()
-                store.updateTitle(view.url.orEmpty(), t.title)
+                if (!isPrivate) store.updateTitle(view.url.orEmpty(), t.title)
             }
             override fun onReceivedIcon(view: WebView, icon: Bitmap?) { t.favicon = icon }
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-                if (!isUserGesture) return false   // Safari 처럼 사용자 동작 없는 팝업 차단
-                val nt = newTab(index = tabs.indexOf(t) + 1, popup = true)
+                if (settings.blockPopups && !isUserGesture) return false   // 사용자 동작 없는 팝업 차단
+                val nt = newTab(index = tabs.indexOf(t) + 1, popup = true, group = t.group)
                 (resultMsg.obj as WebView.WebViewTransport).webView = nt.webView
                 resultMsg.sendToTarget()
                 return true
@@ -825,6 +1138,43 @@ class MainActivity : Activity() {
                     @Suppress("DEPRECATION") startActivityForResult(params.createIntent(), REQ_FILE); true
                 } catch (_: Exception) { fileCallback = null; false }
             }
+            // ── 자바스크립트 대화상자를 iOS 알림 형태로 ──
+            override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+                showAlert(hostOf(url), message, listOf(ABtn("닫기", 1) { result.confirm() }), onCancel = { result.cancel() })
+                return true
+            }
+            override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+                showAlert(hostOf(url), message, listOf(ABtn("취소") { result.cancel() }, ABtn("확인", 1) { result.confirm() }), onCancel = { result.cancel() })
+                return true
+            }
+            override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean {
+                showAlert(hostOf(url), message, listOf(ABtn("취소") { result.cancel() }, ABtn("확인", 1) { f -> result.confirm(f[0]) }),
+                    fields = listOf(Triple("", defaultValue.orEmpty(), false)), onCancel = { result.cancel() })
+                return true
+            }
+            override fun onJsBeforeUnload(view: WebView, url: String, message: String?, result: JsResult): Boolean {
+                showAlert("이 페이지를 떠나시겠습니까?", "입력한 정보가 저장되지 않을 수 있습니다.",
+                    listOf(ABtn("머무르기") { result.cancel() }, ABtn("떠나기", 2) { result.confirm() }), onCancel = { result.cancel() })
+                return true
+            }
+            // ── 카메라 · 마이크 · 위치 ──
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val kinds = request.resources.mapNotNull {
+                    when (it) {
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Settings.CAMERA
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Settings.MIC
+                        else -> null
+                    }
+                }
+                val res = request.resources.filter { it == PermissionRequest.RESOURCE_VIDEO_CAPTURE || it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
+                if (kinds.isEmpty()) { request.deny(); return }
+                runOnUiThread {
+                    askSitePermission(request.origin.host.orEmpty(), kinds) { ok -> if (ok) request.grant(res.toTypedArray()) else request.deny() }
+                }
+            }
+            override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+                askSitePermission(Uri.parse(origin).host.orEmpty(), listOf(Settings.LOCATION)) { ok -> callback.invoke(origin, ok, false) }
+            }
         }
 
         wv.setFindListener { ord, n, done ->
@@ -834,10 +1184,34 @@ class MainActivity : Activity() {
         }
         wv.setDownloadListener { url, ua, cd, mime, _ -> download(url, ua, cd, mime) }
 
+        // 당겨서 새로고침
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var ptrStart = -1f
+        var ptrActive = false
+        var pulled = 0f
         wv.setOnTouchListener { v, e ->
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
-                val loc = IntArray(2); v.getLocationInWindow(loc)
-                lastTouch.set(loc[0] + e.x, loc[1] + e.y)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val loc = IntArray(2); v.getLocationInWindow(loc)
+                    lastTouch.set(loc[0] + e.x, loc[1] + e.y)
+                    ptrStart = if (wv.scrollY == 0 && !refreshing && t.progress >= 100) e.rawY else -1f
+                    ptrActive = false
+                }
+                MotionEvent.ACTION_MOVE -> if (ptrStart >= 0) {
+                    val dy = e.rawY - ptrStart
+                    if (!ptrActive && (wv.scrollY > 0 || dy < -slop)) ptrStart = -1f
+                    else if (dy > slop) {
+                        ptrActive = true
+                        pulled = min((dy - slop) * 0.55f, dp(140))
+                        pullTo(pulled)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (ptrActive) {
+                        if (e.actionMasked == MotionEvent.ACTION_UP && pulled >= dp(80)) startRefresh() else resetPull()
+                    }
+                    ptrStart = -1f; ptrActive = false; pulled = 0f
+                }
             }
             false
         }
@@ -857,14 +1231,64 @@ class MainActivity : Activity() {
             }
         }
         // 아래로 스크롤 → 바 축소, 위로 → 펼침
-        wv.setOnScrollChangeListener { _, _, y, _, oldY ->
-            if (t !== active || editing || finding) return@setOnScrollChangeListener
-            val dy = y - oldY
-            if ((dy > 0) != (scrollAcc > 0)) scrollAcc = 0
-            scrollAcc += dy
-            if (scrollAcc > dpi(30) && y > dpi(80)) setMinimized(true)
-            else if (scrollAcc < -dpi(40) || y <= 0) setMinimized(false)
+        wv.setOnScrollChangeListener { _, _, y, _, oldY -> onPageScroll(t, y, oldY) }
+    }
+
+    private fun onPageScroll(t: Tab, y: Int, oldY: Int) {
+        if (t !== active || editing || finding) return
+        val dy = y - oldY
+        if ((dy > 0) != (scrollAcc > 0)) scrollAcc = 0
+        scrollAcc += dy
+        if (scrollAcc > dpi(30) && y > dpi(80)) setMinimized(true)
+        else if (scrollAcc < -dpi(40) || y <= 0) setMinimized(false)
+    }
+
+    private var pullArmed = false
+
+    private fun pullTo(d: Float) {
+        if (ptr.visibility != View.VISIBLE) { ptr.visibility = View.VISIBLE; ptr.translationY = -dp(50) }
+        ptr.translationY = d - dp(50)
+        ptr.alpha = min(1f, d / dp(60))
+        ptrIcon.rotation = d * 2.2f
+        val armed = d >= dp(80)
+        if (armed != pullArmed) {
+            pullArmed = armed
+            if (armed) haptic()
+            ptrIcon.imageTintList = ColorStateList.valueOf(if (armed) pal.blue else pal.label)
+            ptr.anim(260, Spring(0.5f)).scaleX(if (armed) 1.12f else 1f).scaleY(if (armed) 1.12f else 1f).start()
         }
+    }
+
+    private fun resetPull() {
+        pullArmed = false
+        ptr.anim(260).translationY(-dp(50)).alpha(0f).scaleX(1f).scaleY(1f).withEndAction { if (!refreshing) ptr.visibility = View.GONE }.start()
+    }
+
+    private fun startRefresh() {
+        val t = active ?: return resetPull()
+        refreshing = true
+        pullArmed = false
+        ptr.anim(360, Spring(0.7f)).translationY(dp(6)).alpha(1f).scaleX(1f).scaleY(1f).start()
+        spin?.cancel()
+        spin = ObjectAnimator.ofFloat(ptrIcon, View.ROTATION, ptrIcon.rotation, ptrIcon.rotation + 360f).apply {
+            duration = 700; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator(); start()
+        }
+        t.errorCode = null
+        t.webView.reload()
+        main.postDelayed({ endRefresh() }, 15_000)
+    }
+
+    private fun endRefresh() {
+        if (!refreshing) return
+        refreshing = false
+        spin?.cancel(); spin = null
+        ptrIcon.imageTintList = ColorStateList.valueOf(pal.label)
+        resetPull()
+    }
+
+    private fun parseJsString(r: String?): String {
+        if (r == null || r == "null") return ""
+        return runCatching { JSONArray("[$r]").optString(0) }.getOrDefault("")
     }
 
     private fun parseCssColor(raw: String?): Int? {
@@ -916,8 +1340,10 @@ class MainActivity : Activity() {
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
             }
-            (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+            val id = (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+            store.addDownload(id)
             toast("다운로드 중 · $name")
+            moreBtn.bounce(1.2f)
         } catch (_: Exception) {
             toast("다운로드할 수 없습니다")
         }
@@ -944,15 +1370,53 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) window.insetsController?.show(WindowInsets.Type.systemBars()) else setupWindow()
     }
 
+    // ════════════════════════════════ 권한 ════════════════════════════════
+
+    private fun askSitePermission(host: String, kinds: List<String>, cb: (Boolean) -> Unit) {
+        val policies = kinds.map { settings.sitePerm(host, it) }
+        val proceed = { withAndroidPerms(kinds, cb) }
+        when {
+            policies.any { it == Perm.DENY } -> cb(false)
+            policies.all { it == Perm.ALLOW } -> proceed()
+            else -> {
+                val what = when {
+                    Settings.LOCATION in kinds -> "현재 위치"
+                    Settings.CAMERA in kinds && Settings.MIC in kinds -> "카메라 및 마이크"
+                    Settings.CAMERA in kinds -> "카메라"
+                    else -> "마이크"
+                }
+                showAlert("‘$host’이(가) $what 에 접근하려고 합니다.", null,
+                    listOf(ABtn("허용 안 함") { cb(false) }, ABtn("허용", 1) { proceed() }), onCancel = { cb(false) })
+            }
+        }
+    }
+
+    private fun withAndroidPerms(kinds: List<String>, cb: (Boolean) -> Unit) {
+        val perms = kinds.flatMap {
+            when (it) {
+                Settings.CAMERA -> listOf(Manifest.permission.CAMERA)
+                Settings.MIC -> listOf(Manifest.permission.RECORD_AUDIO)
+                else -> listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+        }
+        if (perms.any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } &&
+            kinds.none { it != Settings.LOCATION && checkSelfPermission(if (it == Settings.CAMERA) Manifest.permission.CAMERA else Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED }) {
+            cb(true); return
+        }
+        permCallback?.invoke(false)
+        permCallback = cb
+        requestPermissions(perms.toTypedArray(), REQ_PERM)
+    }
+
     // ════════════════════════════════ 바 상태 ════════════════════════════════
 
     private fun syncUi() {
         val t = active ?: return
-        backIcon.alpha = if (canBack(t)) 1f else 0.3f
+        backIcon.alpha = if (canBack(t) || t.reader) 1f else 0.3f
         if (t.showStart) {
             domainIcon.visibility = View.VISIBLE
-            domainIcon.setImageResource(R.drawable.ic_search)
-            domainText.text = PLACEHOLDER
+            domainIcon.setImageResource(if (isPrivate) R.drawable.ic_hand else R.drawable.ic_search)
+            domainText.text = if (isPrivate) "개인 정보 보호 검색" else PLACEHOLDER
             domainText.setTextColor(pal.label2)
             pageMenuBtn.visibility = View.GONE
             reloadBtn.visibility = View.GONE
@@ -960,11 +1424,13 @@ class MainActivity : Activity() {
         } else {
             val host = hostOf(t.url)
             val insecure = t.url.startsWith("http://")
-            domainIcon.visibility = if (insecure) View.VISIBLE else View.GONE
+            domainIcon.visibility = if (insecure || t.errorCode == SSL_ERROR) View.VISIBLE else View.GONE
             domainIcon.setImageResource(R.drawable.ic_warning)
-            domainText.text = if (insecure) "안전하지 않음 — $host" else host
+            domainText.text = if (insecure || t.errorCode == SSL_ERROR) "안전하지 않음 — $host" else host
             domainText.setTextColor(pal.label)
             pageMenuBtn.visibility = View.VISIBLE
+            pageMenuBtn.setImageResource(if (t.readerAvailable || t.reader) R.drawable.ic_reader else R.drawable.ic_textformat)
+            pageMenuBtn.imageTintList = ColorStateList.valueOf(if (t.reader) pal.blue else pal.label)
             reloadBtn.visibility = View.VISIBLE
             reloadBtn.setImageResource(if (t.loading) R.drawable.ic_close else R.drawable.ic_reload)
             miniText.text = host
@@ -987,14 +1453,15 @@ class MainActivity : Activity() {
 
     private fun setMinimized(m: Boolean) {
         if (minimized == m) return
-        if (m && (editing || finding || layer != null || overviewOpen)) return
+        if (m && (editing || finding || menuLayer != null || sheetLayer != null || overviewOpen)) return
         minimized = m
+        val dir = if (topBar) -1f else 1f
         if (m) {
-            fullRow.anim(240).alpha(0f).scaleX(0.82f).scaleY(0.82f).translationY(dp(10)).withEndAction {
+            fullRow.anim(240).alpha(0f).scaleX(0.82f).scaleY(0.82f).translationY(dp(10) * dir).withEndAction {
                 if (minimized) fullRow.visibility = View.INVISIBLE
             }.start()
             miniBar.visibility = View.VISIBLE
-            miniBar.alpha = 0f; miniBar.scaleX = 1.35f; miniBar.scaleY = 1.35f; miniBar.translationY = -dp(8)
+            miniBar.alpha = 0f; miniBar.scaleX = 1.35f; miniBar.scaleY = 1.35f; miniBar.translationY = -dp(8) * dir
             miniBar.anim(480, Spring(0.78f)).alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).start()
         } else {
             fullRow.visibility = View.VISIBLE
@@ -1011,17 +1478,20 @@ class MainActivity : Activity() {
         if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://.*").matches(s) || Regex("^(about|data|view-source):.*").matches(s)) return s
         if (Regex("^(localhost|\\d{1,3}(\\.\\d{1,3}){3})(:\\d+)?([/?#].*)?$", RegexOption.IGNORE_CASE).matches(s)) return "http://$s"
         if (!s.contains(' ') && Regex("^[^\\s/?#]+\\.[a-zA-Z\\u00a1-\\uffff]{2,}(:\\d+)?([/?#].*)?$").matches(s)) return "https://$s"
-        return "https://www.google.com/search?q=" + Uri.encode(s)
+        return settings.engine.searchUrl(s)
     }
 
     internal fun navigate(input: String) {
         val url = toUrl(input) ?: return
         val t = active ?: return
         stopEditing()
+        if (t.reader) exitReader(t)
+        t.ssl?.cancel(); t.ssl = null
         t.showStart = false
         t.errorCode = null
         t.url = url
         t.loaded = true
+        applySiteSettings(t, url)
         t.webView.loadUrl(url)
         t.webView.requestFocus()
         syncUi()
@@ -1032,7 +1502,7 @@ class MainActivity : Activity() {
         if (editing || overviewOpen) return
         val t = active ?: return
         if (finding) closeFind()
-        dismissLayer()
+        dismissMenu()
         setMinimized(false)
         editing = true
         userTyped = false
@@ -1079,9 +1549,11 @@ class MainActivity : Activity() {
         if (q.isBlank()) return
         renderSuggestions(q, emptyList())
         suggestTask?.let { main.removeCallbacks(it) }
+        val engine = settings.engine
+        if (!settings.suggestions || engine.suggest == null) return
         val task = Runnable {
             io.execute {
-                val list = fetchSuggestions(q)
+                val list = fetchSuggestions(engine, q)
                 main.post { if (editing && edit.text.toString() == q) renderSuggestions(q, list) }
             }
         }
@@ -1089,14 +1561,12 @@ class MainActivity : Activity() {
         main.postDelayed(task, 120)
     }
 
-    private fun fetchSuggestions(q: String): List<String> = try {
-        val c = URL("https://suggestqueries.google.com/complete/search?client=firefox&hl=ko&ie=UTF-8&oe=UTF-8&q=" + Uri.encode(q))
-            .openConnection() as HttpURLConnection
+    private fun fetchSuggestions(engine: Engine, q: String): List<String> = try {
+        val c = URL(engine.suggestUrl(q)).openConnection() as HttpURLConnection
         c.connectTimeout = 3000; c.readTimeout = 3000
         val body = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         c.disconnect()
-        val arr = JSONArray(body).getJSONArray(1)
-        (0 until min(arr.length(), 5)).map { arr.getString(it) }.filter { !it.equals(q.trim(), ignoreCase = true) }.take(4)
+        Settings.parseSuggest(body, engine.ddg).filter { !it.equals(q.trim(), ignoreCase = true) }.take(4)
     } catch (_: Exception) { emptyList() }
 
     internal fun renderSuggestions(q: String, remote: List<String>) {
@@ -1112,21 +1582,27 @@ class MainActivity : Activity() {
                 suggestList.addView(siteRow(s.title, s.url, separator = i > 0) { navigate(s.url) })
             }
         }
-        header("Google 검색")
+        header("${settings.engine.name} 검색")
         (listOf(q.trim()) + remote).forEachIndexed { i, s ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(dpi(20), 0, dpi(20), 0)
-                background = ripple(pal.ripple, ColorDrawable(Color.WHITE))
-                setOnClickListener { navigate(s) }
-            }
-            row.addView(ImageView(this).apply {
-                setImageResource(R.drawable.ic_search); imageTintList = ColorStateList.valueOf(pal.label2); scaleType = ImageView.ScaleType.FIT_CENTER
-            }, llp(dpi(18), dpi(18)).apply { marginEnd = dpi(16) })
-            row.addView(TextView(this).apply { text = s; sp(16f); setTextColor(pal.label); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, llp(0, WRAP, 1f))
             if (i > 0) suggestList.addView(separator(dpi(54)))
-            suggestList.addView(row, llp(MATCH, dpi(48)))
+            suggestList.addView(plainRow(R.drawable.ic_search, s) { navigate(s) }, llp(MATCH, dpi(48)))
         }
+        val t = active
+        if (t != null && !t.showStart) {
+            header("이 페이지에서")
+            suggestList.addView(plainRow(R.drawable.ic_search, "‘${q.trim()}’ 찾기") {
+                stopEditing(); openFind(); findInput.setText(q.trim()); findInput.setSelection(findInput.text.length)
+            }, llp(MATCH, dpi(48)))
+        }
+    }
+
+    private fun plainRow(iconRes: Int, label: String, onClick: () -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        setPadding(dpi(20), 0, dpi(20), 0)
+        background = ripple(pal.ripple, ColorDrawable(Color.WHITE))
+        setOnClickListener { onClick() }
+        addView(icon(iconRes, pal.label2, dpi(18)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(16) })
+        addView(TextView(context).apply { text = label; sp(16f); setTextColor(pal.label); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, llp(0, WRAP, 1f))
     }
 
     private fun separator(inset: Int) = View(this).apply {
@@ -1134,7 +1610,8 @@ class MainActivity : Activity() {
         layoutParams = llp(MATCH, max(1, dpi(0.5f))).apply { marginStart = inset }
     }
 
-    private fun siteRow(title: String, url: String, separator: Boolean, onLong: (() -> Unit)? = null, onClick: () -> Unit): View {
+    private fun siteRow(title: String, url: String, separator: Boolean, subtitle: String? = null, dim: Boolean = false,
+                        onLong: (() -> Unit)? = null, onClick: () -> Unit): View {
         val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (separator) wrap.addView(separator(dpi(64)))
         val row = LinearLayout(this).apply {
@@ -1144,27 +1621,33 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
             onLong?.let { l -> setOnLongClickListener { haptic(); l(); true } }
         }
-        row.addView(siteIcon(this, pal, url, title, dpi(34), dp(8)), llp(dpi(34), dpi(34)).apply { marginEnd = dpi(14) })
+        row.addView(siteIcon(this, pal, url, title, dpi(34), dp(8)).apply { alpha = if (dim) 0.5f else 1f }, llp(dpi(34), dpi(34)).apply { marginEnd = dpi(14) })
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(TextView(this).apply { text = title.ifBlank { hostOf(url) }; sp(16f); setTextColor(pal.label); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-        texts.addView(TextView(this).apply { text = url.removePrefix("https://").removePrefix("http://").removeSuffix("/"); sp(13f); setTextColor(pal.label2); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        texts.addView(TextView(this).apply { text = title.ifBlank { hostOf(url) }; sp(16f); setTextColor(if (dim) pal.label2 else pal.label); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        texts.addView(TextView(this).apply {
+            text = subtitle ?: url.removePrefix("https://").removePrefix("http://").removeSuffix("/")
+            sp(13f); setTextColor(pal.label2); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        })
         row.addView(texts, llp(0, WRAP, 1f))
         wrap.addView(row, llp(MATCH, dpi(58)))
         return wrap
     }
 
-    // ════════════════════════════════ 오버레이 (시작 페이지 · 제안 · 오류) ════════════════════════════════
+    // ════════════════════════════════ 오버레이 (시작 페이지 · 제안 · 오류 · 읽기 도구) ════════════════════════════════
 
     private fun updateOverlays() {
         val t = active
         val showSuggest = editing && userTyped && edit.text.isNotEmpty()
         val showStart = !showSuggest && (editing || t?.showStart == true)
         val showError = !showStart && !showSuggest && t?.errorCode != null
+        val showReader = !showStart && !showSuggest && !showError && t?.reader == true
         if (showStart && startPage.visibility != View.VISIBLE) renderStartPage(true)
         fade(startPage, showStart)
         fade(suggestScroll, showSuggest)
-        if (showError && t != null) errorDescText.text = errorMessage(t)
+        if (showError && t != null) renderError(t)
         fade(errorView, showError)
+        if (showReader && t != null && readerFor !== t) renderReader(t)
+        fade(readerView, showReader)
         if (t != null) t.webView.visibility = if (t.showStart) View.INVISIBLE else View.VISIBLE
     }
 
@@ -1176,6 +1659,44 @@ class MainActivity : Activity() {
             v.anim(200).alpha(1f).start()
         } else if (v.visibility == View.VISIBLE) {
             v.anim(180).alpha(0f).withEndAction { if (overlayWanted[v] == false) v.visibility = View.GONE }.start()
+        }
+    }
+
+    private fun renderError(t: Tab) {
+        errorButtons.removeAllViews()
+        if (t.errorCode == SSL_ERROR) {
+            errorIcon.visibility = View.VISIBLE
+            errorTitle.text = "이 연결은 비공개 연결이 아닙니다"
+            errorDescText.text = "이 웹 사이트는 ‘${hostOf(t.url)}’을(를) 가장하여 사용자의 개인 정보나 금융 정보를 훔칠 수 있습니다. 이전 페이지로 돌아가야 합니다."
+            errorButtons.addView(TextView(this).apply {
+                text = "뒤로 가기"; sp(17f, bold = true); setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                background = ripple(0x33FFFFFF, null, roundRect(pal.blue, dp(12)))
+                setPadding(dpi(28), 0, dpi(28), 0)
+                setOnClickListener { goBack() }
+            }, llp(WRAP, dpi(48)))
+            val detail = TextView(this).apply {
+                sp(14f); setTextColor(pal.label2); gravity = Gravity.CENTER; visibility = View.GONE; setPadding(0, dpi(18), 0, 0)
+                text = "${t.sslDetail}\n위험을 알고 있다면 이 웹 사이트를 방문할 수 있습니다."
+            }
+            val visit = TextView(this).apply {
+                text = "이 웹 사이트 방문"; sp(15f); setTextColor(pal.blue); gravity = Gravity.CENTER; visibility = View.GONE
+                setPadding(dpi(12), dpi(10), dpi(12), dpi(10))
+                setOnClickListener {
+                    t.ssl?.proceed(); t.ssl = null; t.errorCode = null; t.loading = true
+                    syncUi(); updateOverlays()
+                }
+            }
+            errorButtons.addView(TextView(this).apply {
+                text = "세부사항 보기"; sp(15f); setTextColor(pal.blue); gravity = Gravity.CENTER
+                setPadding(dpi(12), dpi(14), dpi(12), dpi(4))
+                setOnClickListener { visibility = View.GONE; detail.visibility = View.VISIBLE; visit.visibility = View.VISIBLE }
+            })
+            errorButtons.addView(detail)
+            errorButtons.addView(visit)
+        } else {
+            errorIcon.visibility = View.GONE
+            errorTitle.text = "페이지를 열 수 없음"
+            errorDescText.text = errorMessage(t)
         }
     }
 
@@ -1195,16 +1716,63 @@ class MainActivity : Activity() {
 
     private fun renderStartPage(animate: Boolean) {
         startList.removeAllViews()
+        if (isPrivate) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                background = roundRect(pal.cell, dp(14)); setPadding(dpi(20), dpi(20), dpi(20), dpi(20))
+            }
+            card.addView(icon(R.drawable.ic_hand, pal.label, dpi(34)))
+            card.addView(TextView(this).apply { text = "개인 정보 보호 브라우징"; sp(17f, bold = true); setTextColor(pal.label); setPadding(0, dpi(10), 0, dpi(4)) })
+            card.addView(TextView(this).apply {
+                text = "Glass는 방문한 페이지, 검색 기록 또는 자동 완성 정보를 기억하지 않으며, 이 탭들을 닫으면 쿠키와 웹 사이트 데이터가 모두 지워집니다."
+                sp(14f); setTextColor(pal.label2); gravity = Gravity.CENTER; setLineSpacing(0f, 1.15f)
+            })
+            startList.addView(card, llp(MATCH, WRAP).apply { leftMargin = dpi(16); rightMargin = dpi(16); topMargin = dpi(8) })
+        }
         startSection("즐겨찾기", store.favorites, favorites = true, animate = animate)
-        val freq = store.frequent(8)
-        if (freq.isNotEmpty()) startSection("자주 방문한 사이트", freq, favorites = false, animate = animate)
+        if (!isPrivate) {
+            val freq = store.frequent(8)
+            if (freq.isNotEmpty()) startSection("자주 방문한 사이트", freq, favorites = false, animate = animate)
+            if (settings.preventTracking) privacyCard()
+            val unread = store.reading.filter { !it.read }.take(3)
+            if (unread.isNotEmpty()) {
+                sectionTitle("읽기 목록")
+                startList.addView(groupBox(unread.mapIndexed { i, r ->
+                    siteRow(r.title, r.url, i > 0) { store.markRead(r.url); navigate(r.url) }
+                }))
+            }
+        }
+        if (closedTabs.isNotEmpty()) {
+            sectionTitle("최근 닫은 탭")
+            startList.addView(groupBox(closedTabs.takeLast(3).reversed().mapIndexed { i, s ->
+                siteRow(s.title, s.url, i > 0) { closedTabs.remove(s); navigate(s.url) }
+            }))
+        }
+    }
+
+    private fun sectionTitle(text: String) = startList.addView(TextView(this).apply {
+        this.text = text; sp(22f, bold = true); setTextColor(pal.label)
+        setPadding(dpi(20), dpi(22), dpi(20), dpi(12))
+    })
+
+    private fun privacyCard() {
+        sectionTitle("개인 정보 보호 리포트")
+        val n = settings.blockedTotal + blockedSession.get()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = roundRect(pal.cell, dp(14)); setPadding(dpi(16), dpi(14), dpi(16), dpi(14))
+        }
+        card.addView(icon(R.drawable.ic_shield, pal.label, dpi(30)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(14) })
+        card.addView(TextView(this).apply {
+            text = if (n > 0) "Glass가 지금까지 ${n}개의 추적기가 사용자를 프로파일링하지 못하도록 차단했습니다."
+                   else "Glass는 알려진 추적기가 웹 사이트 간에 사용자를 추적하지 못하도록 차단합니다."
+            sp(14f); setTextColor(pal.label); setLineSpacing(0f, 1.1f)
+        }, llp(0, WRAP, 1f))
+        startList.addView(card, llp(MATCH, WRAP).apply { leftMargin = dpi(16); rightMargin = dpi(16) })
     }
 
     private fun startSection(title: String, sites: List<Store.Site>, favorites: Boolean, animate: Boolean) {
-        startList.addView(TextView(this).apply {
-            text = title; sp(22f, bold = true); setTextColor(pal.label)
-            setPadding(dpi(20), dpi(20), dpi(20), dpi(14))
-        })
+        sectionTitle(title)
         if (sites.isEmpty()) {
             startList.addView(TextView(this).apply {
                 text = "즐겨찾기가 없습니다"; sp(15f); setTextColor(pal.label2); setPadding(dpi(20), 0, dpi(20), dpi(10))
@@ -1228,9 +1796,9 @@ class MainActivity : Activity() {
                             listOf(MItem("새로운 탭에서 열기", R.drawable.ic_tabs) { newTab(s.url) },
                                 MItem("링크 복사", R.drawable.ic_copy) { copy(s.url) },
                                 MItem("공유…", R.drawable.ic_share) { share(s.url) }))
-                        if (favorites) items += listOf(MItem("즐겨찾기에서 삭제", R.drawable.ic_trash, destructive = true) {
-                            store.removeFavorite(s.url); renderStartPage(false)
-                        })
+                        if (favorites) items += listOf(
+                            MItem("편집", R.drawable.ic_pencil) { editFavorite(s) { renderStartPage(false) } },
+                            MItem("즐겨찾기에서 삭제", R.drawable.ic_trash, destructive = true) { store.removeFavorite(s.url); renderStartPage(false) })
                         showMenu(v, items, header = s.title)
                         true
                     }
@@ -1255,6 +1823,89 @@ class MainActivity : Activity() {
         }
     }
 
+    // ════════════════════════════════ 읽기 도구 · 듣기 · 번역 ════════════════════════════════
+
+    private fun checkReader(t: Tab) {
+        t.webView.evaluateJavascript(Reader.EXTRACT_JS) { r ->
+            val j = runCatching { JSONObject(parseJsString(r)) }.getOrNull()
+            t.readerAvailable = j?.optBoolean("ok") == true
+            t.readerJson = if (t.readerAvailable) j else null
+            if (t.readerAvailable && settings.autoReader(hostOf(t.url)) && !t.reader) { t.reader = true; readerFor = null }
+            if (t === active) { syncUi(); updateOverlays() }
+        }
+    }
+
+    internal fun enterReader(t: Tab) {
+        if (t.readerJson == null) { toast("이 페이지에서는 읽기 도구를 사용할 수 없습니다"); return }
+        t.reader = true
+        readerFor = null
+        setMinimized(false)
+        syncUi(); updateOverlays()
+    }
+
+    private fun exitReader(t: Tab) {
+        if (!t.reader) return
+        t.reader = false
+        if (finding) closeFind()
+        syncUi(); updateOverlays()
+    }
+
+    private fun renderReader(t: Tab) {
+        val j = t.readerJson ?: return
+        readerFor = t
+        val html = Reader.page(j.optString("title"), j.optString("site"), j.optString("byline"), j.optString("html"),
+            readerTheme(), settings.readerFont, settings.readerSize)
+        readerView.loadDataWithBaseURL(t.url, html, "text/html", "utf-8", null)
+        readerView.scrollTo(0, 0)
+    }
+
+    private fun applyReaderStyle() {
+        val (_, bg, fg) = Reader.THEMES[readerTheme()]
+        val ff = Reader.FONTS[settings.readerFont.coerceIn(0, Reader.FONTS.lastIndex)].second
+        readerView.evaluateJavascript(
+            "(function(){var d=document.documentElement;d.style.background='$bg';d.style.color='$fg';" +
+                "document.body.style.fontSize='${settings.readerSize * 0.19f}px';document.body.style.fontFamily=\"$ff\";})()", null)
+        applyStatusColor()
+    }
+
+    private fun listen(t: Tab) {
+        if (speaking) { tts?.stop(); speaking = false; toast("듣기 정지됨"); return }
+        val text = t.readerJson?.optString("text").orEmpty()
+        if (text.isNotBlank()) speak(text)
+        else t.webView.evaluateJavascript("document.body.innerText") { r -> speak(parseJsString(r)) }
+    }
+
+    private fun speak(text: String) {
+        if (text.isBlank()) { toast("읽을 내용이 없습니다"); return }
+        val go = go@{
+            val e = tts ?: return@go
+            e.language = if (Regex("[가-힣]").containsMatchIn(text)) Locale.KOREAN else Locale.getDefault()
+            val max = (TextToSpeech.getMaxSpeechInputLength() - 100).coerceAtLeast(500)
+            val parts = mutableListOf<String>()
+            val sb = StringBuilder()
+            text.split(Regex("(?<=[.!?。\\n])\\s+")).forEach { s ->
+                if (sb.length + s.length > max && sb.isNotEmpty()) { parts += sb.toString(); sb.clear() }
+                sb.append(s.take(max)).append(' ')
+            }
+            if (sb.isNotBlank()) parts += sb.toString()
+            e.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { if (id == "p${parts.lastIndex}") main.post { speaking = false } }
+                @Deprecated("Deprecated in Java") override fun onError(id: String?) { main.post { speaking = false } }
+            })
+            parts.forEachIndexed { i, p -> e.speak(p, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "p$i") }
+            speaking = true
+            toast("페이지 듣기 시작")
+        }
+        if (tts == null) tts = TextToSpeech(this) { st -> main.post { if (st == TextToSpeech.SUCCESS) go() else toast("음성 엔진을 사용할 수 없습니다") } }
+        else go()
+    }
+
+    private fun translate(t: Tab) {
+        if (t.url.contains(".translate.goog")) return
+        t.webView.loadUrl("https://translate.google.com/translate?sl=auto&tl=ko&hl=ko&u=" + Uri.encode(t.url))
+    }
+
     // ════════════════════════════════ 찾기 ════════════════════════════════
 
     internal fun openFind() {
@@ -1264,12 +1915,12 @@ class MainActivity : Activity() {
         finding = true
         fullRow.anim(160).alpha(0f).withEndAction { if (finding) fullRow.visibility = View.INVISIBLE }.start()
         findRow.visibility = View.VISIBLE
-        findRow.alpha = 0f; findRow.translationY = dp(30)
+        findRow.alpha = 0f; findRow.translationY = dp(30) * (if (topBar) -1 else 1)
         findRow.anim(480, Spring(0.75f)).alpha(1f).translationY(0f).start()
         findInput.requestFocus()
         findInput.selectAll()
         findInput.post { imm.showSoftInput(findInput, InputMethodManager.SHOW_IMPLICIT) }
-        if (findInput.text.isNotEmpty()) active?.webView?.findAllAsync(findInput.text.toString())
+        if (findInput.text.isNotEmpty()) findTarget()?.findAllAsync(findInput.text.toString())
         applyInsets()
     }
 
@@ -1279,7 +1930,8 @@ class MainActivity : Activity() {
         imm.hideSoftInputFromWindow(findInput.windowToken, 0)
         findInput.clearFocus()
         tabs.forEach { it.webView.clearMatches() }
-        findRow.anim(180).alpha(0f).translationY(dp(20)).withEndAction { if (!finding) findRow.visibility = View.GONE }.start()
+        readerView.clearMatches()
+        findRow.anim(180).alpha(0f).translationY(dp(20) * (if (topBar) -1 else 1)).withEndAction { if (!finding) findRow.visibility = View.GONE }.start()
         fullRow.visibility = View.VISIBLE
         fullRow.anim(480, Spring(0.75f)).alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).start()
         applyInsets()
@@ -1287,10 +1939,11 @@ class MainActivity : Activity() {
 
     // ════════════════════════════════ 메뉴 (iOS 컨텍스트 메뉴) ════════════════════════════════
 
-    private fun showMenu(anchor: View?, sections: List<List<MItem>>, header: String? = null, topRow: View? = null, at: PointF? = null) {
-        dismissLayer()
+    private fun showMenu(anchor: View?, sections: List<List<MItem>>, header: String? = null,
+                         topRows: List<View> = emptyList(), at: PointF? = null): FrameLayout {
+        dismissMenu()
         val l = FrameLayout(this)
-        l.setOnClickListener { dismissLayer() }
+        l.setOnClickListener { dismissMenu() }
         val card = GlassView(this).apply {
             cornerRadius = dp(24); tint = pal.menuGlass; dark = pal.dark; backdrop = content
             elevation = dp(28); refraction = dp(7f); isClickable = true
@@ -1304,9 +1957,9 @@ class MainActivity : Activity() {
             })
             needGap = true
         }
-        if (topRow != null) {
+        topRows.forEach { row ->
             if (needGap) list.addView(sectionGap())
-            list.addView(topRow, llp(MATCH, dpi(50)))
+            list.addView(row, llp(MATCH, dpi(50)))
             needGap = true
         }
         sections.filter { it.isNotEmpty() }.forEach { sec ->
@@ -1317,12 +1970,16 @@ class MainActivity : Activity() {
             }
             needGap = true
         }
-        card.addView(list, flp(MATCH, WRAP))
+        val sv = ScrollView(this).apply { isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER }
+        sv.addView(list, flp(MATCH, WRAP))
+        card.addView(sv, flp(MATCH, WRAP))
 
         val width = dpi(254)
-        card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-        val h = card.measuredHeight
+        list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         val sw = root.width; val sh = root.height
+        val maxH = max(dpi(200), sh - insetTop - navBottom - dpi(110))
+        var h = list.measuredHeight
+        if (h > maxH) { h = maxH; sv.layoutParams = flp(MATCH, h) }
         val a = when {
             at != null -> Rect(at.x.toInt(), at.y.toInt(), at.x.toInt(), at.y.toInt())
             anchor != null -> rectOf(anchor)
@@ -1333,15 +1990,16 @@ class MainActivity : Activity() {
         left = left.coerceIn(dpi(12), max(dpi(12), sw - width - dpi(12)))
         val above = a.centerY() > sh / 2
         var top = if (above) a.top - h - dpi(10) else a.bottom + dpi(10)
-        top = top.coerceIn(insetTop + dpi(8), max(insetTop + dpi(8), sh - h - dpi(8)))
+        top = top.coerceIn(insetTop + dpi(8), max(insetTop + dpi(8), sh - h - navBottom - dpi(8)))
         l.addView(card, flp(width, WRAP).apply { leftMargin = left; topMargin = top })
         root.addView(l, flp(MATCH, MATCH))
-        layer = l
+        menuLayer = l
 
         card.pivotX = (a.centerX() - left).toFloat().coerceIn(0f, width.toFloat())
         card.pivotY = if (above) h.toFloat() else 0f
         card.alpha = 0f; card.scaleX = 0.25f; card.scaleY = 0.25f
         card.anim(480, Spring(0.8f, 14f)).alpha(1f).scaleX(1f).scaleY(1f).start()
+        return l
     }
 
     private fun sectionGap() = View(this).apply { setBackgroundColor(pal.sectionGap); layoutParams = llp(MATCH, dpi(8)) }
@@ -1355,89 +2013,163 @@ class MainActivity : Activity() {
             isEnabled = item.enabled
             alpha = if (item.enabled) 1f else 0.35f
             addView(TextView(context).apply { text = item.label; sp(16f); setTextColor(color); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, llp(0, WRAP, 1f))
-            if (item.icon != 0) addView(ImageView(context).apply {
-                setImageResource(item.icon); imageTintList = ColorStateList.valueOf(color); scaleType = ImageView.ScaleType.FIT_CENTER
-            }, llp(dpi(20), dpi(20)))
-            setOnClickListener { haptic(); dismissLayer(); item.action() }
+            if (item.icon != 0) addView(icon(item.icon, color, dpi(20)))
+            setOnClickListener { haptic(); dismissMenu(); item.action() }
         }
     }
 
-    private fun dismissLayer() {
-        val l = layer ?: return
-        layer = null
+    private fun dismissMenu() {
+        val l = menuLayer ?: return
+        menuLayer = null
         l.isClickable = false
-        if (l.tag == "sheet") {
-            val dim = l.getChildAt(0)
-            val panel = l.getChildAt(1)
-            dim.anim(250).alpha(0f).start()
-            panel.anim(300).translationY(panel.height.toFloat()).withEndAction { root.removeView(l) }.start()
-        } else {
-            l.getChildAt(0).anim(160).alpha(0f).scaleX(0.88f).scaleY(0.88f).withEndAction { root.removeView(l) }.start()
-        }
+        l.getChildAt(0)?.anim(160)?.scaleX(0.9f)?.scaleY(0.9f)?.start()
+        l.anim(160).alpha(0f).withEndAction { root.removeView(l) }.start()
     }
+
+    private fun dismissSheet() {
+        val l = sheetLayer ?: return
+        sheetLayer = null
+        l.isClickable = false
+        val dim = l.getChildAt(0)
+        val panel = l.getChildAt(1)
+        imm.hideSoftInputFromWindow(l.windowToken, 0)
+        dim.anim(250).alpha(0f).start()
+        panel.anim(300).translationY(panel.height.toFloat()).withEndAction { root.removeView(l) }.start()
+    }
+
+    private fun item(label: String, icon: Int, enabled: Boolean = true, destructive: Boolean = false, action: () -> Unit) =
+        MItem(label, icon, enabled, destructive, action)
 
     internal fun showMoreMenu() {
         val t = active ?: return
-        val page = !t.showStart && t.url.isNotEmpty()
+        val page = !t.showStart && t.url.isNotEmpty() && t.errorCode == null
         val fav = page && store.isFavorite(t.url)
         showMenu(moreBtn, listOf(
             listOf(
-                MItem("공유…", R.drawable.ic_share, page) { share(t.url) },
-                MItem(if (fav) "즐겨찾기에서 제거" else "즐겨찾기에 추가", if (fav) R.drawable.ic_star_fill else R.drawable.ic_star, page) {
-                    val added = store.toggleFavorite(t.title, t.url)
-                    toast(if (added) "즐겨찾기에 추가됨" else "즐겨찾기에서 제거됨")
+                item("공유…", R.drawable.ic_share, page) { share(t.url) },
+                item(if (fav) "즐겨찾기에서 제거" else "즐겨찾기에 추가", if (fav) R.drawable.ic_star_fill else R.drawable.ic_star, page) { toggleFavorite(t) },
+                item("읽기 목록에 추가", R.drawable.ic_glasses, page && !store.inReading(t.url)) {
+                    store.addReading(t.title, t.url); toast("읽기 목록에 추가됨")
                 },
-                MItem("페이지에서 찾기", R.drawable.ic_search, page) { openFind() },
+                item("홈 화면에 추가", R.drawable.ic_add_square, page) { addToHome(t) },
+                item("페이지에서 찾기", R.drawable.ic_search, page) { openFind() },
+                item("프린트", R.drawable.ic_print, page) { print(t) },
             ),
             listOf(
-                MItem("새로운 탭", R.drawable.ic_plus) { newTab(focus = true) },
-                MItem("모든 탭", R.drawable.ic_tabs) { openOverview() },
+                item("새로운 탭", R.drawable.ic_plus) { newTab(focus = true) },
+                if (isPrivate) item("일반 탭으로 돌아가기", R.drawable.ic_tabs) { openNormal() }
+                else item("새로운 개인 정보 보호 탭", R.drawable.ic_hand) { openPrivate() },
+                item("모든 탭", R.drawable.ic_tabs) { openOverview() },
             ),
-            listOf(
-                MItem("즐겨찾기", R.drawable.ic_book) { openLibrary(0) },
-                MItem("방문 기록", R.drawable.ic_clock) { openLibrary(1) },
+            listOfNotNull(
+                item("즐겨찾기", R.drawable.ic_book) { openLibrary(0) },
+                item("읽기 목록", R.drawable.ic_glasses) { openLibrary(1) },
+                item("방문 기록", R.drawable.ic_clock) { openLibrary(2) },
+                if (store.downloads.isNotEmpty()) item("다운로드", R.drawable.ic_download) { openDownloads() } else null,
             ),
-            listOf(MItem("앞으로", R.drawable.ic_forward, canForward(t)) { goForward() }) +
-                (if (closedUrls.isNotEmpty()) listOf(MItem("최근 닫은 탭 열기", R.drawable.ic_tabs) { newTab(closedUrls.removeAt(closedUrls.lastIndex)) }) else emptyList()),
+            listOf(item("앞으로", R.drawable.ic_forward, canForward(t)) { goForward() }),
+            listOf(item("설정", R.drawable.ic_gear) { openSettings() }),
         ))
+    }
+
+    private fun stepZoom(cur: Int, dir: Int): Int {
+        val i = TEXT_ZOOMS.indexOfFirst { it >= cur }.let { if (it < 0) 3 else it }
+        return TEXT_ZOOMS[(i + dir).coerceIn(0, TEXT_ZOOMS.lastIndex)]
+    }
+
+    private fun sizeRow(value: () -> Int, onStep: (Int) -> Unit): View {
+        val pct = TextView(this).apply { text = "${value()}%"; sp(15f, medium = true); setTextColor(pal.label); gravity = Gravity.CENTER }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun btn(label: String, size: Float, dir: Int) = TextView(this).apply {
+            text = label; sp(size); setTextColor(pal.label); gravity = Gravity.CENTER
+            background = ripple(pal.ripple, ColorDrawable(Color.WHITE))
+            setOnClickListener { onStep(dir); pct.text = "${value()}%"; haptic() }
+        }
+        row.addView(btn("가", 14f, -1), llp(0, MATCH, 1f))
+        row.addView(View(this).apply { setBackgroundColor(pal.sep) }, llp(max(1, dpi(0.5f)), dpi(26)))
+        row.addView(pct, llp(0, MATCH, 1.1f))
+        row.addView(View(this).apply { setBackgroundColor(pal.sep) }, llp(max(1, dpi(0.5f)), dpi(26)))
+        row.addView(btn("가", 21f, 1), llp(0, MATCH, 1f))
+        return row
     }
 
     internal fun showPageMenu() {
         val t = active ?: return
         if (t.showStart) return
-        val pct = TextView(this).apply { text = "${t.textZoom}%"; sp(15f, medium = true); setTextColor(pal.label); gravity = Gravity.CENTER }
-        fun zoom(dir: Int) {
-            val i = TEXT_ZOOMS.indexOfFirst { it >= t.textZoom }.let { if (it < 0) 3 else it }
-            t.textZoom = TEXT_ZOOMS[(i + dir).coerceIn(0, TEXT_ZOOMS.lastIndex)]
+        if (t.reader) return showReaderMenu(t)
+        val host = hostOf(t.url)
+        val zoom = sizeRow({ t.textZoom }) { dir ->
+            t.textZoom = stepZoom(t.textZoom, dir)
             t.webView.settings.textZoom = t.textZoom
-            pct.text = "${t.textZoom}%"
-            haptic()
+            settings.setZoom(host, t.textZoom)
         }
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        fun sizeBtn(label: String, size: Float, dir: Int) = TextView(this).apply {
-            text = label; sp(size); setTextColor(pal.label); gravity = Gravity.CENTER
-            background = ripple(pal.ripple, ColorDrawable(Color.WHITE)); setOnClickListener { zoom(dir) }
-        }
-        top.addView(sizeBtn("가", 14f, -1), llp(0, MATCH, 1f))
-        top.addView(View(this).apply { setBackgroundColor(pal.sep) }, llp(max(1, dpi(0.5f)), dpi(26)))
-        top.addView(pct, llp(0, MATCH, 1.1f))
-        top.addView(View(this).apply { setBackgroundColor(pal.sep) }, llp(max(1, dpi(0.5f)), dpi(26)))
-        top.addView(sizeBtn("가", 21f, 1), llp(0, MATCH, 1f))
-
+        val blocked = t.blocked.get()
         showMenu(pageMenuBtn, listOf(
-            listOf(MItem("툴바 가리기", R.drawable.ic_collapse) { setMinimized(true) }),
             listOf(
-                if (t.desktop) MItem("모바일 웹 사이트 요청", R.drawable.ic_phone) { toggleDesktop(t) }
-                else MItem("데스크탑 웹 사이트 요청", R.drawable.ic_desktop) { toggleDesktop(t) },
-                MItem("새로고침", R.drawable.ic_reload) { t.webView.reload() },
+                item("읽기 도구 보기", R.drawable.ic_reader, t.readerAvailable) { enterReader(t) },
+                item("페이지 번역", R.drawable.ic_translate, t.errorCode == null) { translate(t) },
+                item(if (speaking) "듣기 정지" else "페이지 듣기", R.drawable.ic_speaker) { listen(t) },
             ),
-        ), topRow = top)
+            listOf(
+                item("툴바 가리기", R.drawable.ic_collapse) { setMinimized(true) },
+                if (t.desktop) item("모바일 웹 사이트 요청", R.drawable.ic_phone) { toggleDesktop(t) }
+                else item("데스크탑 웹 사이트 요청", R.drawable.ic_desktop) { toggleDesktop(t) },
+                item("웹 사이트 설정", R.drawable.ic_sliders) { openSiteSettings(t) },
+            ),
+            listOf(item(if (blocked > 0) "추적기 ${blocked}개 차단됨" else "개인 정보 보호 리포트", R.drawable.ic_shield) {
+                val total = settings.blockedTotal + blockedSession.get()
+                showAlert("개인 정보 보호 리포트",
+                    (if (settings.preventTracking) "이 페이지에서 알려진 추적기 ${blocked}개를 차단했습니다.\n지금까지 총 ${total}개를 차단했습니다."
+                     else "교차 사이트 추적 방지가 꺼져 있습니다. 설정에서 켤 수 있습니다."),
+                    listOf(ABtn("확인", 1)))
+            }),
+        ), topRows = listOf(zoom))
+    }
+
+    private fun showReaderMenu(t: Tab) {
+        val size = sizeRow({ settings.readerSize }) { dir -> settings.readerSize = stepZoom(settings.readerSize, dir); applyReaderStyle() }
+        val themes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val dots = Reader.THEMES.mapIndexed { i, (_, bg, fg) ->
+            FrameLayout(this).apply {
+                addView(TextView(context).apply { text = "가"; sp(14f, bold = true); setTextColor(Color.parseColor(fg)); gravity = Gravity.CENTER }, flp(MATCH, MATCH))
+                tag = bg
+                setOnClickListener { settings.readerTheme = i; applyReaderStyle(); haptic(); (parent as ViewGroup).let { p -> for (k in 0 until p.childCount) styleDot(p.getChildAt(k), k == i) } }
+            }
+        }
+        dots.forEachIndexed { i, d -> styleDot(d, i == readerTheme()); themes.addView(d, llp(dpi(34), dpi(34)).apply { marginStart = dpi(7); marginEnd = dpi(7) }) }
+        showMenu(pageMenuBtn, listOf(
+            Reader.FONTS.mapIndexed { i, (name, _) ->
+                item(name, if (settings.readerFont == i) R.drawable.ic_check else 0) { settings.readerFont = i; applyReaderStyle() }
+            },
+            listOf(
+                item(if (speaking) "듣기 정지" else "페이지 듣기", R.drawable.ic_speaker) { listen(t) },
+                item("읽기 도구 가리기", R.drawable.ic_reader) { exitReader(t) },
+                item(if (settings.autoReader(hostOf(t.url))) "자동 읽기 도구 끄기" else "이 웹 사이트에서 항상 사용", R.drawable.ic_sliders) {
+                    settings.setAutoReader(hostOf(t.url), !settings.autoReader(hostOf(t.url)))
+                },
+            ),
+        ), topRows = listOf(size, themes))
+    }
+
+    private fun styleDot(v: View, selected: Boolean) {
+        v.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor(v.tag as String))
+            setStroke(if (selected) dpi(2.5f) else max(1, dpi(0.8f)), if (selected) pal.blue else pal.sep)
+        }
     }
 
     private fun toggleDesktop(t: Tab) {
         t.desktop = !t.desktop
+        settings.setDesktop(hostOf(t.url), t.desktop)
         t.webView.settings.userAgentString = if (t.desktop) desktopUA else mobileUA
         t.webView.reload()
+    }
+
+    private fun toggleFavorite(t: Tab) {
+        if (t.showStart || t.url.isEmpty()) return
+        val added = store.toggleFavorite(t.title, t.url)
+        toast(if (added) "즐겨찾기에 추가됨" else "즐겨찾기에서 제거됨")
     }
 
     private fun showAddressMenu() {
@@ -1445,9 +2177,9 @@ class MainActivity : Activity() {
         val clip = (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
         val pasted = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
         showMenu(capsule, listOf(listOfNotNull(
-            if (!t.showStart) MItem("복사", R.drawable.ic_copy) { copy(t.url) } else null,
-            if (pasted.isNotEmpty()) MItem("붙여넣고 이동", R.drawable.ic_paste) { navigate(pasted) } else null,
-            MItem("모든 탭", R.drawable.ic_tabs) { openOverview() },
+            if (!t.showStart) item("복사", R.drawable.ic_copy) { copy(t.url) } else null,
+            if (pasted.isNotEmpty()) item("붙여넣고 이동", R.drawable.ic_paste) { navigate(pasted) } else null,
+            item("모든 탭", R.drawable.ic_tabs) { openOverview() },
         )))
     }
 
@@ -1457,9 +2189,9 @@ class MainActivity : Activity() {
         val cur = list.currentIndex
         val items = (cur - 1 downTo max(0, cur - 12)).map { i ->
             val h = list.getItemAtIndex(i)
-            MItem(h.title?.ifBlank { null } ?: hostOf(h.url), 0) { t.webView.goBackOrForward(i - cur) }
+            item(h.title?.ifBlank { null } ?: hostOf(h.url), 0) { t.webView.goBackOrForward(i - cur) }
         }.toMutableList()
-        if (t.hasStart && !t.showStart) items += MItem("시작 페이지", R.drawable.ic_star) { t.showStart = true; syncUi(); updateOverlays() }
+        if (t.hasStart && !t.showStart) items += item("시작 페이지", R.drawable.ic_star) { t.showStart = true; syncUi(); updateOverlays() }
         if (items.isEmpty()) return
         haptic()
         showMenu(backBtn, listOf(items))
@@ -1467,32 +2199,159 @@ class MainActivity : Activity() {
 
     private fun showLinkMenu(link: String?, image: String?) {
         val sections = mutableListOf<List<MItem>>()
+        val tabIdx = tabs.indexOf(active) + 1
         if (link != null) {
-            sections += listOf(
-                MItem("열기", R.drawable.ic_open) { navigate(link) },
-                MItem("새로운 탭에서 열기", R.drawable.ic_tabs) { newTab(link, activate = false, index = tabs.indexOf(active) + 1); toast("새로운 탭에서 열림") },
+            sections += listOfNotNull(
+                item("열기", R.drawable.ic_open) { navigate(link) },
+                item("새로운 탭에서 열기", R.drawable.ic_tabs) { newTab(link, activate = false, index = tabIdx); toast("새로운 탭에서 열림") },
+                if (!isPrivate) item("개인 정보 보호 탭에서 열기", R.drawable.ic_hand) { openPrivate(link) } else null,
+                item("읽기 목록에 추가", R.drawable.ic_glasses) { store.addReading("", link); toast("읽기 목록에 추가됨") },
             )
             sections += listOf(
-                MItem("링크 다운로드", R.drawable.ic_download) { download(link, mobileUA, null, null) },
-                MItem("링크 복사", R.drawable.ic_copy) { copy(link) },
-                MItem("공유…", R.drawable.ic_share) { share(link) },
+                item("링크 다운로드", R.drawable.ic_download) { download(link, mobileUA, null, null) },
+                item("링크 복사", R.drawable.ic_copy) { copy(link) },
+                item("공유…", R.drawable.ic_share) { share(link) },
             )
         }
         if (image != null) sections += listOf(
-            MItem("이미지 열기", R.drawable.ic_image) { newTab(image, index = tabs.indexOf(active) + 1) },
-            MItem("이미지 저장", R.drawable.ic_download) { download(image, mobileUA, null, null) },
+            item("이미지 열기", R.drawable.ic_image) { newTab(image, index = tabIdx) },
+            item("이미지 저장", R.drawable.ic_download) { download(image, mobileUA, null, null) },
+            item("이미지 복사", R.drawable.ic_copy) { copy(image) },
         )
-        showMenu(null, sections, header = link ?: image, at = PointF(lastTouch.x, lastTouch.y))
+        if (link != null) sections += listOf(
+            item(if (settings.linkPreview) "미리보기 가리기" else "미리보기 보기", R.drawable.ic_eye_slash) { settings.linkPreview = !settings.linkPreview }
+        )
+        if (link != null && settings.linkPreview && root.height > dpi(560)) {
+            val previewH = (root.height * 0.40f).toInt()
+            val pTop = insetTop + dpi(12)
+            val l = showMenu(null, sections, header = link, at = PointF(root.width / 2f, (pTop + previewH).toFloat()))
+            addLinkPreview(l, link, pTop, previewH)
+        } else {
+            showMenu(null, sections, header = link ?: image, at = PointF(lastTouch.x, lastTouch.y))
+        }
     }
 
-    // ════════════════════════════════ 즐겨찾기 · 방문 기록 시트 ════════════════════════════════
+    /** 링크를 길게 누르면 메뉴 위에 페이지 미리보기 (Safari 의 링크 미리보기) */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun addLinkPreview(l: FrameLayout, link: String, top: Int, h: Int) {
+        val pw = WebView(this).apply {
+            settings.javaScriptEnabled = this@MainActivity.settings.javascript
+            settings.domStorageEnabled = true
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+            if (mobileUA.isNotEmpty()) settings.userAgentString = mobileUA
+            setBackgroundColor(Color.WHITE)
+            webViewClient = WebViewClient()
+            loadUrl(link)
+        }
+        val r = dp(14)
+        val card = FrameLayout(this).apply {
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) { outline.setRoundRect(0, 0, view.width, view.height, r) }
+            }
+            clipToOutline = true
+            elevation = dp(26)
+            setBackgroundColor(Color.WHITE)
+            addView(pw, flp(MATCH, MATCH))
+            addView(View(context).apply { isClickable = true; setOnClickListener { dismissMenu(); navigate(link) } }, flp(MATCH, MATCH))
+        }
+        l.addView(card, flp(root.width - dpi(32), h).apply { leftMargin = dpi(16); topMargin = top })
+        card.pivotY = h.toFloat()
+        card.alpha = 0f; card.scaleX = 0.8f; card.scaleY = 0.8f
+        card.anim(480, Spring(0.8f, 14f)).alpha(1f).scaleX(1f).scaleY(1f).start()
+        l.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) { pw.destroy() }
+        })
+    }
+
+    private fun showRecentlyClosed(anchor: View) {
+        if (closedTabs.isEmpty()) { toast("최근 닫은 탭이 없습니다"); return }
+        showMenu(anchor, listOf(closedTabs.takeLast(10).reversed().map { s ->
+            item(s.title, 0) { closedTabs.remove(s); if (overviewOpen) { newTab(s.url, activate = false); buildGrid() } else newTab(s.url) }
+        }), header = "최근 닫은 탭")
+    }
+
+    // ════════════════════════════════ iOS 알림 ════════════════════════════════
+
+    internal fun showAlert(title: String?, message: String?, buttons: List<ABtn>,
+                           fields: List<Triple<String, String, Boolean>> = emptyList(), onCancel: (() -> Unit)? = null) {
+        if (alertLayer != null) dismissAlert(false)
+        val l = FrameLayout(this).apply { setBackgroundColor(0x40000000); isClickable = true }
+        val card = GlassView(this).apply {
+            cornerRadius = dp(16); tint = pal.menuGlass; dark = pal.dark; backdrop = content; elevation = dp(30); isClickable = true
+        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(16), dpi(19), dpi(16), dpi(if (fields.isEmpty()) 19 else 14)) }
+        if (!title.isNullOrBlank()) head.addView(TextView(this).apply { text = title; sp(17f, bold = true); setTextColor(pal.label); gravity = Gravity.CENTER })
+        if (!message.isNullOrBlank()) head.addView(TextView(this).apply {
+            text = message; sp(13f); setTextColor(pal.label); gravity = Gravity.CENTER; setPadding(0, dpi(3), 0, 0); setLineSpacing(0f, 1.1f)
+            maxLines = 12; ellipsize = TextUtils.TruncateAt.END
+        })
+        val edits = fields.map { (hintText, initial, password) ->
+            EditText(this).apply {
+                hint = hintText; setText(initial); setSingleLine(); textSize = 14f
+                setTextColor(pal.label); setHintTextColor(pal.label3)
+                background = GradientDrawable().apply { setColor(pal.cell); cornerRadius = dp(7); setStroke(max(1, dpi(0.6f)), pal.sep) }
+                setPadding(dpi(8), 0, dpi(8), 0)
+                imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT
+            }.also { head.addView(it, llp(MATCH, dpi(34)).apply { topMargin = dpi(10) }) }
+        }
+        box.addView(head)
+        fun btnView(b: ABtn) = TextView(this).apply {
+            text = b.label; sp(17f, bold = b.style == 1); gravity = Gravity.CENTER; maxLines = 1
+            setTextColor(if (b.style == 2) pal.red else pal.blue)
+            background = ripple(pal.ripple, ColorDrawable(Color.WHITE))
+            setOnClickListener { haptic(); dismissAlert(true); b.action(edits.map { it.text.toString() }) }
+        }
+        box.addView(View(this).apply { setBackgroundColor(pal.sep) }, llp(MATCH, max(1, dpi(0.5f))))
+        if (buttons.size == 2) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(btnView(buttons[0]), llp(0, dpi(44), 1f))
+            row.addView(View(this).apply { setBackgroundColor(pal.sep) }, llp(max(1, dpi(0.5f)), MATCH))
+            row.addView(btnView(buttons[1]), llp(0, dpi(44), 1f))
+            box.addView(row)
+        } else buttons.forEachIndexed { i, b ->
+            if (i > 0) box.addView(View(this).apply { setBackgroundColor(pal.sep) }, llp(MATCH, max(1, dpi(0.5f))))
+            box.addView(btnView(b), llp(MATCH, dpi(44)))
+        }
+        card.addView(box, flp(MATCH, WRAP))
+        l.addView(card, flp(dpi(270), WRAP, Gravity.CENTER))
+        root.addView(l, flp(MATCH, MATCH))
+        alertLayer = l
+        alertCard = card
+        alertCancel = onCancel
+        l.alpha = 0f
+        l.anim(180).alpha(1f).start()
+        card.scaleX = 1.18f; card.scaleY = 1.18f
+        card.anim(420, Spring(0.82f, 15f)).scaleX(1f).scaleY(1f).start()
+        edits.firstOrNull()?.let { e -> e.requestFocus(); e.selectAll(); e.post { imm.showSoftInput(e, InputMethodManager.SHOW_IMPLICIT) } }
+        applyImeOffset()
+    }
+
+    private fun dismissAlert(byButton: Boolean) {
+        val l = alertLayer ?: return
+        alertLayer = null
+        alertCard = null
+        val c = alertCancel
+        alertCancel = null
+        imm.hideSoftInputFromWindow(l.windowToken, 0)
+        l.isClickable = false
+        l.anim(160).alpha(0f).withEndAction { root.removeView(l) }.start()
+        if (!byButton) c?.invoke()
+    }
+
+    // ════════════════════════════════ 시트 (공통) ════════════════════════════════
 
     @SuppressLint("ClickableViewAccessibility")
-    internal fun openLibrary(initial: Int) {
-        if (layer != null) { layer?.let { root.removeView(it) }; layer = null }
+    private fun openSheet(titleText: String): SheetUi {
+        dismissMenu()
+        sheetLayer?.let { root.removeView(it) }
+        sheetLayer = null
         if (editing) stopEditing()
-        val l = FrameLayout(this).apply { tag = "sheet" }
-        val dim = View(this).apply { setBackgroundColor(0x66000000); alpha = 0f; setOnClickListener { dismissLayer() } }
+        val l = FrameLayout(this)
+        val dim = View(this).apply { setBackgroundColor(0x66000000); alpha = 0f; setOnClickListener { dismissSheet() } }
         l.addView(dim, flp(MATCH, MATCH))
         val r = dp(14)
         val panel = LinearLayout(this).apply {
@@ -1506,94 +2365,38 @@ class MainActivity : Activity() {
         val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         head.addView(View(this).apply { background = roundRect(pal.label3, dp(3)) }, llp(dpi(36), dpi(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dpi(6) })
         val titleBar = FrameLayout(this)
-        val title = TextView(this).apply { sp(17f, bold = true); setTextColor(pal.label) }
-        val clear = TextView(this).apply { text = "지우기"; sp(17f); setTextColor(pal.red); setPadding(dpi(16), 0, dpi(16), 0); gravity = Gravity.CENTER }
-        val done = TextView(this).apply { text = "완료"; sp(17f, bold = true); setTextColor(pal.blue); setPadding(dpi(16), 0, dpi(16), 0); gravity = Gravity.CENTER; setOnClickListener { dismissLayer() } }
+        val title = TextView(this).apply { text = titleText; sp(17f, bold = true); setTextColor(pal.label) }
+        val left = TextView(this).apply { sp(17f); setTextColor(pal.blue); setPadding(dpi(16), 0, dpi(16), 0); gravity = Gravity.CENTER; visibility = View.GONE }
+        val done = TextView(this).apply { text = "완료"; sp(17f, bold = true); setTextColor(pal.blue); setPadding(dpi(16), 0, dpi(16), 0); gravity = Gravity.CENTER; setOnClickListener { dismissSheet() } }
         titleBar.addView(title, flp(WRAP, WRAP, Gravity.CENTER))
-        titleBar.addView(clear, flp(WRAP, MATCH, Gravity.START))
+        titleBar.addView(left, flp(WRAP, MATCH, Gravity.START))
         titleBar.addView(done, flp(WRAP, MATCH, Gravity.END))
         head.addView(titleBar, llp(MATCH, dpi(46)))
-        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dpi(8), 0, navBottom + dpi(24)) }
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(listBox, flp(MATCH, WRAP)) }
-        var seg = initial
-
-        fun render() {
-            title.text = if (seg == 0) "즐겨찾기" else "방문 기록"
-            clear.visibility = if (seg == 1 && store.history.isNotEmpty()) View.VISIBLE else View.GONE
-            listBox.removeAllViews()
-            scroll.scrollTo(0, 0)
-            if (seg == 0) {
-                if (store.favorites.isEmpty()) { listBox.addView(emptyNote("즐겨찾기가 없습니다")); return }
-                listBox.addView(groupBox(store.favorites.mapIndexed { i, s ->
-                    siteRow(s.title, s.url, i > 0, onLong = {
-                        showSubMenu(l, listOf(
-                            listOf(MItem("새로운 탭에서 열기", R.drawable.ic_tabs) { dismissLayer(); newTab(s.url) }, MItem("링크 복사", R.drawable.ic_copy) { copy(s.url) }),
-                            listOf(MItem("삭제", R.drawable.ic_trash, destructive = true) { store.removeFavorite(s.url); render() }),
-                        ), s.title)
-                    }) { dismissLayer(); navigate(s.url) }
-                }))
-            } else {
-                if (store.history.isEmpty()) { listBox.addView(emptyNote("방문 기록이 없습니다")); return }
-                store.history.take(300).groupBy { dayLabel(it.time) }.forEach { (day, visits) ->
-                    listBox.addView(TextView(this).apply { text = day; sp(14f, bold = true); setTextColor(pal.label); setPadding(dpi(20), dpi(16), dpi(20), dpi(8)) })
-                    listBox.addView(groupBox(visits.mapIndexed { i, v ->
-                        siteRow(v.title, v.url, i > 0, onLong = {
-                            showSubMenu(l, listOf(
-                                listOf(MItem("새로운 탭에서 열기", R.drawable.ic_tabs) { dismissLayer(); newTab(v.url) }, MItem("링크 복사", R.drawable.ic_copy) { copy(v.url) }),
-                                listOf(MItem("삭제", R.drawable.ic_trash, destructive = true) { store.removeVisit(v); render() }),
-                            ), v.title)
-                        }) { dismissLayer(); navigate(v.url) }
-                    }))
-                }
-            }
-        }
-        clear.setOnClickListener {
-            showSubMenu(l, listOf(listOf(MItem("방문 기록 지우기", R.drawable.ic_trash, destructive = true) {
-                store.clearHistory(); render()
-            })), null, clear)
-        }
-        val segView = segmented(listOf("즐겨찾기", "방문 기록"), initial) { seg = it; render() }
-        head.addView(segView, llp(MATCH, dpi(34)).apply { leftMargin = dpi(16); rightMargin = dpi(16); bottomMargin = dpi(6) })
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dpi(8), 0, navBottom + dpi(24)) }
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(body, flp(MATCH, WRAP)) }
         panel.addView(head, llp(MATCH, WRAP))
         panel.addView(scroll, llp(MATCH, 0, 1f))
-        val panelH = root.height - insetTop - dpi(10)
+        val panelH = (if (root.height > 0) root.height else resources.displayMetrics.heightPixels) - insetTop - dpi(10)
         l.addView(panel, flp(MATCH, panelH, Gravity.BOTTOM))
-        val track = View.OnTouchListener { _, e -> lastTouchRoot.set(e.rawX, e.rawY); false }
-        scroll.setOnTouchListener(track)
         root.addView(l, flp(MATCH, MATCH))
-        layer = l
-        render()
+        sheetLayer = l
 
         // 헤더를 끌어내려 닫기
         var downY = 0f
-        head.setOnTouchListener { _, e ->
+        titleBar.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> downY = e.rawY
                 MotionEvent.ACTION_MOVE -> panel.translationY = max(0f, e.rawY - downY)
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                    if (panel.translationY > dp(110)) dismissLayer()
+                    if (panel.translationY > dp(110)) dismissSheet()
                     else panel.anim(420, Spring(0.8f)).translationY(0f).start()
             }
-            true
+            false
         }
         panel.translationY = panelH.toFloat()
         panel.anim(520, Spring(0.92f, 11f)).translationY(0f).start()
         dim.anim(280).alpha(1f).start()
-    }
-
-    /** 시트 위에 띄우는 컨텍스트 메뉴 (시트는 유지) */
-    private fun showSubMenu(sheet: FrameLayout, sections: List<List<MItem>>, header: String?, anchor: View? = null) {
-        val saved = layer
-        layer = null
-        showMenu(anchor, sections, header = header, at = if (anchor == null) PointF(lastTouchRoot.x, lastTouchRoot.y) else null)
-        val menuLayer = layer ?: return
-        // 메뉴가 닫히면 다시 시트를 현재 레이어로
-        layer = menuLayer
-        menuLayer.tag = "menu-over-sheet"
-        menuLayer.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) {}
-            override fun onViewDetachedFromWindow(v: View) { if (saved === sheet && sheet.parent != null && layer == null) layer = sheet }
-        })
+        return SheetUi(l, head, title, left, body, scroll)
     }
 
     private fun emptyNote(text: String) = TextView(this).apply {
@@ -1646,6 +2449,398 @@ class MainActivity : Activity() {
         return box
     }
 
+    // ════════════════════════════════ 즐겨찾기 · 읽기 목록 · 방문 기록 ════════════════════════════════
+
+    internal fun openLibrary(initial: Int) {
+        val s = openSheet("")
+        var seg = initial
+        var query = ""
+        lateinit var render: () -> Unit
+        val (searchBox, _) = searchField("검색") { q -> query = q.lowercase(); render() }
+        val segView = segmented(listOf("즐겨찾기", "읽기 목록", "방문 기록"), initial) { seg = it; render() }
+        s.head.addView(segView, llp(MATCH, dpi(34)).apply { leftMargin = dpi(16); rightMargin = dpi(16); bottomMargin = dpi(8) })
+        s.head.addView(searchBox, llp(MATCH, dpi(36)).apply { leftMargin = dpi(16); rightMargin = dpi(16); bottomMargin = dpi(6) })
+        fun match(title: String, url: String) = query.isEmpty() || title.lowercase().contains(query) || url.lowercase().contains(query)
+        fun at() = PointF(lastTouch.x, lastTouch.y)
+        s.body.setOnTouchListener { _, e -> lastTouch.set(e.rawX, e.rawY); false }
+        s.scroll.setOnTouchListener { _, e -> lastTouch.set(e.rawX, e.rawY); false }
+
+        render = {
+            s.title.text = listOf("즐겨찾기", "읽기 목록", "방문 기록")[seg]
+            s.left.visibility = View.GONE
+            s.body.removeAllViews()
+            when (seg) {
+                0 -> {
+                    val list = store.favorites.filter { match(it.title, it.url) }
+                    if (list.isEmpty()) s.body.addView(emptyNote("즐겨찾기가 없습니다"))
+                    else s.body.addView(groupBox(list.mapIndexed { i, f ->
+                        siteRow(f.title, f.url, i > 0, onLong = {
+                            showMenu(null, listOf(
+                                listOf(item("새로운 탭에서 열기", R.drawable.ic_tabs) { dismissSheet(); newTab(f.url) },
+                                    item("링크 복사", R.drawable.ic_copy) { copy(f.url) }),
+                                listOf(item("편집", R.drawable.ic_pencil) { editFavorite(f) { render() } },
+                                    item("위로 이동", R.drawable.ic_up, store.favorites.indexOf(f) > 0) { store.moveFavorite(f, -1); render() },
+                                    item("아래로 이동", R.drawable.ic_down, store.favorites.indexOf(f) < store.favorites.lastIndex) { store.moveFavorite(f, 1); render() }),
+                                listOf(item("삭제", R.drawable.ic_trash, destructive = true) { store.removeFavorite(f.url); render() }),
+                            ), header = f.title, at = at())
+                        }) { dismissSheet(); navigate(f.url) }
+                    }))
+                }
+                1 -> {
+                    val list = store.reading.filter { match(it.title, it.url) }
+                    if (list.isEmpty()) s.body.addView(emptyNote("읽기 목록이 비어 있습니다"))
+                    else s.body.addView(groupBox(list.mapIndexed { i, r ->
+                        siteRow(r.title, r.url, i > 0, subtitle = (if (r.read) "읽음 · " else "") + hostOf(r.url), dim = r.read, onLong = {
+                            showMenu(null, listOf(
+                                listOf(item(if (r.read) "읽지 않음으로 표시" else "읽음으로 표시", R.drawable.ic_glasses) { store.markRead(r.url, !r.read); render() },
+                                    item("링크 복사", R.drawable.ic_copy) { copy(r.url) }),
+                                listOf(item("삭제", R.drawable.ic_trash, destructive = true) { store.removeReading(r); render() }),
+                            ), header = r.title, at = at())
+                        }) { store.markRead(r.url); dismissSheet(); navigate(r.url) }
+                    }))
+                }
+                else -> {
+                    if (store.history.isNotEmpty() && !isPrivate) {
+                        s.left.visibility = View.VISIBLE
+                        s.left.text = "지우기"
+                        s.left.setTextColor(pal.red)
+                        s.left.setOnClickListener { showClearHistory(s.left) { render() } }
+                    }
+                    val list = store.history.filter { match(it.title, it.url) }.take(400)
+                    if (list.isEmpty()) s.body.addView(emptyNote("방문 기록이 없습니다"))
+                    list.groupBy { dayLabel(it.time) }.forEach { (day, visits) ->
+                        s.body.addView(TextView(this).apply { text = day; sp(14f, bold = true); setTextColor(pal.label); setPadding(dpi(20), dpi(16), dpi(20), dpi(8)) })
+                        s.body.addView(groupBox(visits.mapIndexed { i, v ->
+                            siteRow(v.title, v.url, i > 0, onLong = {
+                                showMenu(null, listOf(
+                                    listOf(item("새로운 탭에서 열기", R.drawable.ic_tabs) { dismissSheet(); newTab(v.url) },
+                                        item("링크 복사", R.drawable.ic_copy) { copy(v.url) }),
+                                    listOf(item("삭제", R.drawable.ic_trash, destructive = true) { store.removeVisit(v); render() }),
+                                ), header = v.title, at = at())
+                            }) { dismissSheet(); navigate(v.url) }
+                        }))
+                    }
+                }
+            }
+        }
+        render()
+    }
+
+    private fun showClearHistory(anchor: View, after: () -> Unit) {
+        val now = System.currentTimeMillis()
+        val today = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis
+        showMenu(anchor, listOf(listOf(
+            item("지난 1시간", 0) { store.clearHistory(now - 3_600_000L); after() },
+            item("오늘", 0) { store.clearHistory(today); after() },
+            item("오늘과 어제", 0) { store.clearHistory(today - 86_400_000L); after() },
+            item("모든 기록", 0, destructive = true) { clearAllData(); after() },
+        )), header = "방문 기록 지우기")
+    }
+
+    private fun clearAllData() {
+        store.clearHistory()
+        closedTabs.clear()
+        CookieManager.getInstance().removeAllCookies(null)
+        WebStorage.getInstance().deleteAllData()
+        tabs.forEach { it.webView.clearCache(true) }
+        settings.clearSites()
+        toast("방문 기록 및 데이터가 지워졌습니다")
+    }
+
+    private fun editFavorite(f: Store.Site, after: () -> Unit) {
+        showAlert("즐겨찾기 편집", null, listOf(
+            ABtn("취소"),
+            ABtn("저장", 1) { v -> val u = toUrl(v[1]) ?: f.url; store.editFavorite(f, v[0], u); after() },
+        ), fields = listOf(Triple("제목", f.title, false), Triple("URL", f.url, false)))
+    }
+
+    // ════════════════════════════════ 다운로드 ════════════════════════════════
+
+    internal fun openDownloads() {
+        val s = openSheet("다운로드")
+        val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+        s.left.text = "지우기"
+        s.left.visibility = View.VISIBLE
+        lateinit var render: () -> Unit
+        s.left.setOnClickListener { store.downloads.clear(); store.save(); render() }
+        var running = false
+        render = {
+            s.body.removeAllViews()
+            running = false
+            val rows = mutableListOf<View>()
+            if (store.downloads.isNotEmpty()) runCatching {
+                dm.query(DownloadManager.Query().setFilterById(*store.downloads.toLongArray()))?.use { c ->
+                    val items = mutableListOf<Array<Any>>()
+                    while (c.moveToNext()) {
+                        items += arrayOf(
+                            c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)),
+                            c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)) ?: "",
+                            c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                            c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
+                            c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)))
+                    }
+                    items.sortByDescending { it[0] as Long }
+                    items.forEachIndexed { i, a ->
+                        val id = a[0] as Long; val name = a[1] as String; val st = a[2] as Int
+                        val done = a[3] as Long; val total = a[4] as Long
+                        val sub = when (st) {
+                            DownloadManager.STATUS_SUCCESSFUL -> "완료 · " + Formatter.formatShortFileSize(this, max(done, total))
+                            DownloadManager.STATUS_FAILED -> "실패"
+                            DownloadManager.STATUS_PAUSED -> "일시 정지됨"
+                            else -> { running = true; Formatter.formatShortFileSize(this, done) + (if (total > 0) " / " + Formatter.formatShortFileSize(this, total) else "") }
+                        }
+                        rows += downloadRow(name, sub, i > 0, st == DownloadManager.STATUS_SUCCESSFUL,
+                            onOpen = { openDownloaded(dm, id) },
+                            onDelete = { dm.remove(id); store.removeDownload(id); render() })
+                    }
+                }
+            }
+            if (rows.isEmpty()) s.body.addView(emptyNote("다운로드 항목 없음")) else s.body.addView(groupBox(rows))
+            s.left.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
+        }
+        render()
+        val tick = object : Runnable {
+            override fun run() { if (sheetLayer === s.layer) { if (running) render(); main.postDelayed(this, 800) } }
+        }
+        main.postDelayed(tick, 800)
+    }
+
+    private fun downloadRow(name: String, sub: String, sep: Boolean, done: Boolean, onOpen: () -> Unit, onDelete: () -> Unit): View {
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (sep) wrap.addView(separator(dpi(64)))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(16), 0, dpi(16), 0)
+            background = ripple(pal.ripple, ColorDrawable(Color.WHITE))
+            setOnClickListener { if (done) onOpen() }
+            setOnLongClickListener { v -> haptic(); showMenu(v, listOf(listOf(item("삭제", R.drawable.ic_trash, destructive = true) { onDelete() }))); true }
+        }
+        val ic = FrameLayout(this).apply { background = roundRect(pal.fill, dp(8)) }
+        ic.addView(ImageView(this).apply { setImageResource(R.drawable.ic_download); imageTintList = ColorStateList.valueOf(pal.blue); scaleType = ImageView.ScaleType.CENTER }, flp(MATCH, MATCH))
+        row.addView(ic, llp(dpi(34), dpi(34)).apply { marginEnd = dpi(14) })
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(TextView(this).apply { text = name; sp(16f); setTextColor(pal.label); maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+        texts.addView(TextView(this).apply { text = sub; sp(13f); setTextColor(pal.label2) })
+        row.addView(texts, llp(0, WRAP, 1f))
+        wrap.addView(row, llp(MATCH, dpi(58)))
+        return wrap
+    }
+
+    private fun openDownloaded(dm: DownloadManager, id: Long) {
+        try {
+            val uri = dm.getUriForDownloadedFile(id) ?: return toast("파일을 찾을 수 없습니다")
+            val mime = dm.getMimeTypeForDownloadedFile(id) ?: "*/*"
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: Exception) {
+            toast("이 파일을 열 수 있는 앱이 없습니다")
+        }
+    }
+
+    // ════════════════════════════════ 설정 ════════════════════════════════
+
+    private fun settingRow(label: String, value: String? = null, color: Int = pal.label, chevron: Boolean = false,
+                           trailing: View? = null, onClick: ((View) -> Unit)? = null): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpi(16), 0, dpi(14), 0)
+            minimumHeight = dpi(46)
+            if (onClick != null) { background = ripple(pal.ripple, ColorDrawable(Color.WHITE)); setOnClickListener { v -> onClick(v) } }
+            addView(TextView(context).apply { text = label; sp(16f); setTextColor(color); maxLines = 2 }, llp(0, WRAP, 1f))
+            if (value != null) addView(TextView(context).apply { text = value; sp(16f); setTextColor(pal.label2); maxLines = 1; setPadding(dpi(8), 0, dpi(4), 0) })
+            if (chevron) addView(icon(R.drawable.ic_forward, pal.label3, dpi(14)))
+            if (trailing != null) addView(trailing)
+        }
+    }
+
+    private fun switchRow(label: String, on: Boolean, onChange: (Boolean) -> Unit) =
+        settingRow(label, trailing = IosSwitch(this, on, onChange).apply { offColor = pal.fill })
+
+    private fun settingsGroup(target: LinearLayout, header: String?, footer: String?, vararg rows: View) {
+        if (header != null) target.addView(TextView(this).apply {
+            text = header; sp(13f); setTextColor(pal.label2); setPadding(dpi(32), dpi(20), dpi(32), dpi(7))
+        }) else target.addView(View(this), llp(MATCH, dpi(18)))
+        val list = mutableListOf<View>()
+        rows.forEachIndexed { i, r -> if (i > 0) list += separator(dpi(16)); list += r }
+        target.addView(groupBox(list))
+        if (footer != null) target.addView(TextView(this).apply {
+            text = footer; sp(13f); setTextColor(pal.label2); setPadding(dpi(32), dpi(7), dpi(32), 0); setLineSpacing(0f, 1.1f)
+        })
+    }
+
+    private fun choiceMenu(anchor: View, options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+        showMenu(anchor, listOf(options.mapIndexed { i, o -> item(o, if (i == selected) R.drawable.ic_check else 0) { onPick(i) } }))
+    }
+
+    internal fun openSettings() {
+        val s = openSheet("설정")
+        lateinit var render: () -> Unit
+        render = {
+            val y = s.scroll.scrollY
+            s.body.removeAllViews()
+            val b = s.body
+            settingsGroup(b, "검색", null,
+                settingRow("검색 엔진", settings.engine.name, chevron = true) { v ->
+                    choiceMenu(v, Engine.ALL.map { it.name }, Engine.ALL.indexOf(settings.engine)) { settings.engine = Engine.ALL[it]; render() }
+                },
+                switchRow("검색 엔진 제안", settings.suggestions) { settings.suggestions = it })
+            settingsGroup(b, "일반", null,
+                switchRow("팝업 차단", settings.blockPopups) { v ->
+                    settings.blockPopups = v
+                    tabs.forEach { it.webView.settings.javaScriptCanOpenWindowsAutomatically = !v }
+                },
+                switchRow("링크 미리보기", settings.linkPreview) { settings.linkPreview = it },
+                switchRow("웹 사이트 색상 표시", settings.siteColor) { settings.siteColor = it; applyStatusColor() })
+            settingsGroup(b, "탭", null,
+                settingRow("탭 막대 위치", if (topBar) "상단" else "하단", chevron = true) { v ->
+                    choiceMenu(v, listOf("하단 탭 막대", "상단 (단일 탭)"), if (topBar) 1 else 0) { setTopBar(it == 1); render() }
+                },
+                settingRow("탭 닫기", when (settings.autoCloseDays) { 1 -> "하루 후"; 7 -> "일주일 후"; 30 -> "한 달 후"; else -> "수동으로" }, chevron = true) { v ->
+                    val days = listOf(0, 1, 7, 30)
+                    choiceMenu(v, listOf("수동으로", "하루 후", "일주일 후", "한 달 후"), days.indexOf(settings.autoCloseDays).coerceAtLeast(0)) {
+                        settings.autoCloseDays = days[it]; render()
+                    }
+                })
+            settingsGroup(b, "개인 정보 보호 및 보안",
+                "교차 사이트 추적 방지는 제3자 쿠키를 거부하고 알려진 광고·분석 추적기의 요청을 차단합니다.",
+                switchRow("교차 사이트 추적 방지", settings.preventTracking) { v ->
+                    settings.preventTracking = v; blockTrackers = v
+                    tabs.forEach { runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(it.webView, !v) } }
+                },
+                switchRow("모든 쿠키 차단", settings.blockAllCookies) { v ->
+                    settings.blockAllCookies = v; CookieManager.getInstance().setAcceptCookie(!v)
+                },
+                switchRow("사기성 웹 사이트 경고", settings.safeBrowsing) { v ->
+                    settings.safeBrowsing = v
+                    if (Build.VERSION.SDK_INT >= 26) tabs.forEach { it.webView.settings.safeBrowsingEnabled = v }
+                })
+            settingsGroup(b, null, null,
+                settingRow("방문 기록 및 웹 사이트 데이터 지우기", color = pal.blue) {
+                    showAlert("방문 기록 및 데이터 지우기", "방문 기록, 쿠키 및 기타 브라우징 데이터가 지워집니다.",
+                        listOf(ABtn("취소"), ABtn("지우기", 2) { clearAllData() }))
+                })
+            val camera = settings.perm(Settings.CAMERA); val mic = settings.perm(Settings.MIC); val loc = settings.perm(Settings.LOCATION)
+            fun permRow(label: String, kind: String, cur: Perm) = settingRow(label, cur.label, chevron = true) { v ->
+                choiceMenu(v, Perm.values().map { it.label }, cur.ordinal) { settings.setPerm(kind, Perm.values()[it]); render() }
+            }
+            settingsGroup(b, "웹 사이트 설정", null,
+                settingRow("페이지 확대/축소", "${settings.defaultZoom}%", chevron = true) { v ->
+                    choiceMenu(v, TEXT_ZOOMS.map { "$it%" }, TEXT_ZOOMS.indexOf(settings.defaultZoom)) { settings.defaultZoom = TEXT_ZOOMS[it]; render() }
+                },
+                switchRow("데스크탑 웹 사이트 요청", settings.desktopAll) { settings.desktopAll = it },
+                permRow("카메라", Settings.CAMERA, camera),
+                permRow("마이크", Settings.MIC, mic),
+                permRow("위치", Settings.LOCATION, loc))
+            settingsGroup(b, "고급", null,
+                switchRow("JavaScript", settings.javascript) { v ->
+                    settings.javascript = v; tabs.forEach { it.webView.settings.javaScriptEnabled = v; it.webView.reload() }
+                })
+            val ver = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
+            b.addView(TextView(this).apply {
+                text = "Glass $ver · Chromium $chromeVersion"; sp(13f); setTextColor(pal.label2); gravity = Gravity.CENTER
+                setPadding(0, dpi(24), 0, dpi(8))
+            })
+            s.scroll.post { s.scroll.scrollTo(0, y) }
+        }
+        render()
+    }
+
+    internal fun setTopBar(v: Boolean) {
+        if (settings.topBar == v) return
+        settings.topBar = v
+        if (minimized) setMinimized(false)
+        applyLayout()
+        applyStatusColor()
+    }
+
+    /** 이 웹 사이트 설정 (가가 메뉴) */
+    private fun openSiteSettings(t: Tab) {
+        val host = hostOf(t.url)
+        val s = openSheet(host)
+        lateinit var render: () -> Unit
+        render = {
+            s.body.removeAllViews()
+            settingsGroup(s.body, "${host} 설정", null,
+                switchRow("읽기 도구 자동 사용", settings.autoReader(host)) { settings.setAutoReader(host, it) },
+                switchRow("데스크탑 웹 사이트 요청", settings.desktop(host)) { v -> if (v != t.desktop) toggleDesktop(t) else settings.setDesktop(host, v) },
+                settingRow("페이지 확대/축소", "${settings.zoom(host)}%", chevron = true) { v ->
+                    choiceMenu(v, TEXT_ZOOMS.map { "$it%" }, TEXT_ZOOMS.indexOf(settings.zoom(host))) {
+                        settings.setZoom(host, TEXT_ZOOMS[it]); t.textZoom = TEXT_ZOOMS[it]; t.webView.settings.textZoom = t.textZoom; render()
+                    }
+                })
+            fun permRow(label: String, kind: String) = settingRow(label, settings.sitePerm(host, kind).label, chevron = true) { v ->
+                choiceMenu(v, Perm.values().map { it.label }, settings.sitePerm(host, kind).ordinal) { settings.setSitePerm(host, kind, Perm.values()[it]); render() }
+            }
+            settingsGroup(s.body, "권한", null, permRow("카메라", Settings.CAMERA), permRow("마이크", Settings.MIC), permRow("위치", Settings.LOCATION))
+        }
+        render()
+    }
+
+    // ════════════════════════════════ 공유 · 프린트 · 홈 화면 ════════════════════════════════
+
+    private fun print(t: Tab) {
+        val pm = getSystemService(PRINT_SERVICE) as PrintManager
+        val name = t.title.ifBlank { hostOf(t.url) }
+        val wv = if (t.reader) readerView else t.webView
+        pm.print(name, wv.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
+    }
+
+    private fun addToHome(t: Tab) {
+        val sm = getSystemService(ShortcutManager::class.java)
+        if (sm == null || !sm.isRequestPinShortcutSupported) { toast("이 런처는 홈 화면 바로가기를 지원하지 않습니다"); return }
+        val url = t.url
+        showAlert("홈 화면에 추가", "홈 화면에서 이 웹 사이트에 빠르게 접근할 수 있도록 아이콘이 추가됩니다.", listOf(
+            ABtn("취소"),
+            ABtn("추가", 1) { v ->
+                val name = v[0].ifBlank { hostOf(url) }
+                IconCache.load(this, hostOf(url)) { bmp ->
+                    val src = bmp ?: t.favicon?.takeIf { it.width >= 64 } ?: letterBitmap(name, url, 192)
+                    val icon = Bitmap.createScaledBitmap(src, 192, 192, true)
+                    val info = ShortcutInfo.Builder(this, "site:" + url.hashCode())
+                        .setShortLabel(name.take(24))
+                        .setIcon(Icon.createWithBitmap(icon))
+                        .setIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url), this, MainActivity::class.java))
+                        .build()
+                    runCatching { sm.requestPinShortcut(info, null) }
+                }
+            },
+        ), fields = listOf(Triple("이름", t.title.ifBlank { hostOf(url) }.take(30), false)))
+    }
+
+    private fun share(url: String) {
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))
+    }
+
+    private fun copy(text: String) {
+        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("link", text))
+        if (Build.VERSION.SDK_INT < 33) toast("복사됨")
+    }
+
+    // ════════════════════════════════ 개인 정보 보호 브라우징 ════════════════════════════════
+
+    private fun openPrivate(url: String? = null) {
+        if (Build.VERSION.SDK_INT < 28) {
+            showAlert("개인 정보 보호 브라우징", "이 기능은 Android 9 이상에서 사용할 수 있습니다.", listOf(ABtn("확인", 1)))
+            return
+        }
+        val i = Intent(this, PrivateActivity::class.java).putExtra(EXTRA_NEW_TAB, url == null)
+        if (url != null) i.setAction(Intent.ACTION_VIEW).data = Uri.parse(url)
+        startActivity(i)
+    }
+
+    private fun openNormal() {
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** 개인 정보 보호 탭을 모두 닫고 이 프로세스의 쿠키·저장소·캐시를 지운 뒤 종료 */
+    private fun closePrivate() {
+        tabs.forEach { it.webView.clearCache(true); it.webView.clearHistory() }
+        WebStorage.getInstance().deleteAllData()
+        CookieManager.getInstance().removeAllCookies {
+            CookieManager.getInstance().flush()
+            finishAndRemoveTask()
+            main.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 400)
+        }
+    }
+
     // ════════════════════════════════ 탭 개요 ════════════════════════════════
 
     private fun rectOf(v: View): Rect {
@@ -1655,8 +2850,9 @@ class MainActivity : Activity() {
         return Rect(x, y, x + (v.width * v.scaleX).toInt(), y + (v.height * v.scaleY).toInt())
     }
 
-    /** 현재 화면(상태 바 아래 ~ 하단 바 위) */
+    /** 현재 페이지가 보이는 영역 */
     private fun contentRect(): Rect {
+        if (topBar) return Rect(0, insetTop + barArea, root.width, max(insetTop + barArea + 1, root.height - navBottom))
         val bottom = (barHolder.top + barHolder.translationY - dp(6)).toInt().coerceAtMost(root.height)
         return Rect(0, insetTop, root.width, max(insetTop + 1, bottom))
     }
@@ -1679,21 +2875,22 @@ class MainActivity : Activity() {
         if (overviewOpen || tabs.isEmpty()) return
         if (editing) stopEditing()
         if (finding) closeFind()
-        dismissLayer()
+        dismissMenu()
         haptic()
         capture { bmp -> showOverview(bmp) }
     }
 
     internal fun showOverview(bmp: Bitmap?) {
+        overviewSearch.setText("")
         buildGrid()
         overview.visibility = View.VISIBLE
         overview.alpha = 0f
         overviewBar.translationY = dp(100)
-        barHolder.anim(200).alpha(0f).translationY(dp(30)).withEndAction { barHolder.visibility = View.INVISIBLE }.start()
+        barHolder.anim(200).alpha(0f).translationY(dp(30) * (if (topBar) -1 else 1)).withEndAction { barHolder.visibility = View.INVISIBLE }.start()
         applyStatusColor()
         overviewScroll.post {
-            val idx = tabs.indexOf(active)
-            overviewGrid.getChildAt(idx / colsFor())?.let { overviewScroll.scrollTo(0, max(0, it.top - overviewScroll.height / 4)) }
+            val idx = groupTabs().indexOf(active)
+            overviewCards.getChildAt(max(0, idx) / colsFor())?.let { overviewScroll.scrollTo(0, max(0, it.top - overviewScroll.height / 4)) }
             overviewScroll.post {
                 val thumb = cardThumbs[active]
                 var i = 0
@@ -1717,15 +2914,17 @@ class MainActivity : Activity() {
 
     private fun closeOverview(select: Tab?, animate: Boolean = true) {
         if (!overviewOpen) return
-        val target = select ?: active ?: tabs.first()
+        imm.hideSoftInputFromWindow(overviewSearch.windowToken, 0)
+        overviewSearch.clearFocus()
+        val target = select ?: active ?: groupTabs().firstOrNull() ?: tabs.first()
         if (target !== active) activate(target)
         val thumb = cardThumbs[target]
         barHolder.visibility = View.VISIBLE
-        barHolder.anim(520, Spring(0.8f)).alpha(1f).translationY(-max(0, imeBottom - navBottom).toFloat()).start()
+        barHolder.anim(520, Spring(0.8f)).alpha(1f).translationY(if (topBar) 0f else -max(0, imeBottom - navBottom).toFloat()).start()
         overviewBar.anim(200).translationY(dp(100)).start()
         val endAll = {
             overview.visibility = View.GONE
-            overviewGrid.removeAllViews()
+            overviewCards.removeAllViews()
             cardThumbs.clear()
             applyStatusColor()
         }
@@ -1746,41 +2945,159 @@ class MainActivity : Activity() {
     private fun newTabFromOverview() {
         val t = newTab(activate = false)
         activate(t)
-        overview.anim(220).alpha(0f).withEndAction { overview.visibility = View.GONE; overviewGrid.removeAllViews(); cardThumbs.clear(); applyStatusColor() }.start()
+        overview.anim(220).alpha(0f).withEndAction { overview.visibility = View.GONE; overviewCards.removeAllViews(); cardThumbs.clear(); applyStatusColor() }.start()
         barHolder.visibility = View.VISIBLE
         barHolder.anim(480, Spring(0.8f)).alpha(1f).translationY(0f).start()
         overviewBar.anim(200).translationY(dp(100)).start()
         root.postDelayed({ startEditing() }, 240)
     }
 
-    private fun showOverviewMenu() {
-        showMenu(overviewTitle.parent.parent as View, listOf(
-            listOf(MItem("새로운 탭", R.drawable.ic_plus) { newTabFromOverview() }),
-            listOf(MItem("${tabs.size}개의 탭 모두 닫기", R.drawable.ic_close, destructive = true) {
-                tabs.toList().forEach { if (!it.showStart) closedUrls.add(it.url); pages.removeView(it.webView); it.webView.destroy() }
-                tabs.clear(); active = null
+    private fun switchGroup(g: String) {
+        currentGroup = g
+        val list = groupTabs()
+        if (list.isEmpty()) { newTab(activate = false, group = g).also { activate(it) } }
+        else activate(list.maxByOrNull { it.lastViewed }!!)
+        if (overviewOpen) buildGrid()
+    }
+
+    private fun uniqueGroupName(base: String): String {
+        var n = base.ifBlank { "탭 그룹" }
+        var i = 2
+        while (n in groups) n = "${base.ifBlank { "탭 그룹" }} ${i++}"
+        return n
+    }
+
+    internal fun showOverviewMenu() {
+        val anchor = overviewTitle.parent.parent as View
+        val groupItems = mutableListOf<MItem>()
+        groupItems += item(defaultGroupName(), if (currentGroup.isEmpty()) R.drawable.ic_check else R.drawable.ic_tabs) { switchGroup("") }
+        groups.forEach { g -> groupItems += item(g, if (g == currentGroup) R.drawable.ic_check else R.drawable.ic_group) { switchGroup(g) } }
+        val manage = mutableListOf(
+            item("새로운 빈 탭 그룹", R.drawable.ic_plus) {
+                showAlert("새로운 탭 그룹", null, listOf(ABtn("취소"), ABtn("저장", 1) { v ->
+                    val n = uniqueGroupName(v[0].trim()); groups += n; switchGroup(n)
+                }), fields = listOf(Triple("이름", "", false)))
+            })
+        if (currentGroup.isNotEmpty()) {
+            val g = currentGroup
+            manage += item("이름 변경", R.drawable.ic_pencil) {
+                showAlert("탭 그룹 이름 변경", null, listOf(ABtn("취소"), ABtn("저장", 1) { v ->
+                    val n = v[0].trim()
+                    if (n.isNotEmpty() && n != g && n !in groups) {
+                        groups[groups.indexOf(g)] = n
+                        tabs.filter { it.group == g }.forEach { it.group = n }
+                        currentGroup = n
+                        buildGrid()
+                    }
+                }), fields = listOf(Triple("이름", g, false)))
+            }
+            manage += item("탭 그룹 삭제", R.drawable.ic_trash, destructive = true) {
+                showAlert("‘$g’ 탭 그룹을 삭제하겠습니까?", "이 그룹의 탭이 모두 닫힙니다.", listOf(ABtn("취소"), ABtn("삭제", 2) {
+                    tabs.filter { it.group == g }.forEach { t -> pages.removeView(t.webView); t.webView.destroy(); tabs.remove(t) }
+                    groups.remove(g)
+                    active = null
+                    switchGroup("")
+                }))
+            }
+        }
+        val count = groupTabs().size
+        showMenu(anchor, listOf(
+            groupItems,
+            manage,
+            listOf(
+                if (isPrivate) item("일반 탭으로 돌아가기", R.drawable.ic_tabs) { openNormal() }
+                else item("개인 정보 보호", R.drawable.ic_hand) { openPrivate() },
+            ),
+            listOf(
+                item("제목으로 정렬", R.drawable.ic_sort) { sortGroup { it.title.ifBlank { hostOf(it.url) }.lowercase() } },
+                item("웹 사이트로 정렬", R.drawable.ic_sort) { sortGroup { hostOf(it.url) } },
+            ),
+            listOf(item(if (isPrivate) "개인 정보 보호 탭 모두 닫기" else "${count}개의 탭 모두 닫기", R.drawable.ic_close, destructive = true) {
+                if (isPrivate) { closePrivate(); return@item }
+                groupTabs().forEach { t ->
+                    if (!t.showStart) closedTabs.add(Store.Site(t.title, t.url))
+                    pages.removeView(t.webView); t.webView.destroy(); tabs.remove(t)
+                }
+                active = null
                 newTab()
                 closeOverview(active, animate = false)
             }),
         ))
     }
 
+    private fun sortGroup(key: (Tab) -> String) {
+        val g = groupTabs().sortedBy(key)
+        tabs.removeAll(g)
+        tabs.addAll(g)
+        buildGrid()
+    }
+
     private fun colsFor(): Int = if ((if (root.width > 0) root.width else resources.displayMetrics.widthPixels) > dpi(600)) 3 else 2
 
     private fun buildGrid() {
-        overviewGrid.removeAllViews()
+        overviewCards.removeAllViews()
         cardThumbs.clear()
-        overviewTitle.text = "${tabs.size}개의 탭"
+        overviewTitle.text = groupLabel()
+        val q = overviewSearch.text.toString().trim().lowercase()
+        val list = groupTabs().filter { q.isEmpty() || it.title.lowercase().contains(q) || it.url.lowercase().contains(q) }
         val w = if (root.width > 0) root.width else resources.displayMetrics.widthPixels
         val cols = colsFor()
         val side = dpi(18); val gap = dpi(16)
         val colW = (w - side * 2 - gap * (cols - 1)) / cols
         val thumbH = (colW * 1.36f).toInt()
-        tabs.chunked(cols).forEach { chunk ->
+        if (list.isEmpty() && q.isNotEmpty()) {
+            overviewCards.addView(emptyNote("일치하는 탭 없음"))
+            return
+        }
+        list.chunked(cols).forEach { chunk ->
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(side, 0, side, 0); clipChildren = false; clipToPadding = false }
             chunk.forEachIndexed { i, t -> row.addView(makeCard(t, thumbH), llp(colW, WRAP).apply { if (i > 0) marginStart = gap }) }
-            overviewGrid.addView(row, llp(MATCH, WRAP).apply { bottomMargin = dpi(18) })
+            overviewCards.addView(row, llp(MATCH, WRAP).apply { bottomMargin = dpi(18) })
         }
+    }
+
+    private fun showCardMenu(t: Tab, anchor: View, cell: View) {
+        val moveTargets = (listOf("") + groups).filter { it != t.group }
+        showMenu(anchor, listOf(
+            listOfNotNull(
+                if (!t.showStart) item("링크 복사", R.drawable.ic_copy) { copy(t.url) } else null,
+                if (!t.showStart) item("공유…", R.drawable.ic_share) { share(t.url) } else null,
+                if (!t.showStart) item("탭 복제", R.drawable.ic_duplicate) { newTab(t.url, activate = false, index = tabs.indexOf(t) + 1, group = t.group); buildGrid() } else null,
+                item("탭 그룹으로 이동", R.drawable.ic_group) {
+                    showMenu(anchor, listOf(
+                        moveTargets.map { g -> item(groupLabel(g).let { if (g.isEmpty()) "탭" else it }, if (g.isEmpty()) R.drawable.ic_tabs else R.drawable.ic_group) { moveToGroup(t, g) } },
+                        listOf(item("새로운 탭 그룹", R.drawable.ic_plus) {
+                            showAlert("새로운 탭 그룹", null, listOf(ABtn("취소"), ABtn("저장", 1) { v ->
+                                val n = uniqueGroupName(v[0].trim()); groups += n; moveToGroup(t, n)
+                            }), fields = listOf(Triple("이름", "", false)))
+                        }),
+                    ), header = "탭 그룹으로 이동")
+                },
+            ),
+            listOf(
+                item("다른 탭 모두 닫기", R.drawable.ic_close, groupTabs().size > 1, destructive = true) {
+                    groupTabs().filter { it !== t }.forEach { o ->
+                        if (!o.showStart) closedTabs.add(Store.Site(o.title, o.url))
+                        pages.removeView(o.webView); o.webView.destroy(); tabs.remove(o)
+                    }
+                    activate(t); buildGrid()
+                },
+                item("탭 닫기", R.drawable.ic_close, destructive = true) { closeFromOverview(t, cell, -1) },
+            ),
+        ), header = if (t.showStart) "시작 페이지" else t.title.ifBlank { hostOf(t.url) })
+    }
+
+    private fun moveToGroup(t: Tab, g: String) {
+        val wasActive = t === active
+        val from = t.group
+        t.group = g
+        if (wasActive) {
+            val rest = tabs.filter { it.group == from }
+            active = null
+            if (rest.isNotEmpty()) activate(rest.maxByOrNull { it.lastViewed }!!) else { currentGroup = from; newTab(group = from) }
+        }
+        toast("‘${groupLabel(g).let { if (g.isEmpty()) "탭" else it }}’(으)로 이동됨")
+        buildGrid()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -1798,6 +3115,7 @@ class MainActivity : Activity() {
         val bmp = t.thumb
         if (bmp != null) thumb.addView(TopCropImageView(this).apply { setImageBitmap(bmp) }, flp(MATCH, MATCH))
         else if (!t.showStart) thumb.addView(siteIcon(this, pal, t.url, t.title, dpi(52), dp(12)), flp(dpi(52), dpi(52), Gravity.CENTER))
+        if (t === active) thumb.foreground = GradientDrawable().apply { cornerRadius = radius; setStroke(dpi(3), pal.blue) }
         val close = FrameLayout(this).apply {
             addView(View(context).apply { background = oval(0x8C000000.toInt()) }, flp(dpi(24), dpi(24), Gravity.CENTER))
             addView(ImageView(context).apply {
@@ -1821,25 +3139,36 @@ class MainActivity : Activity() {
         cell.addView(titleRow, llp(MATCH, WRAP))
         cardThumbs[t] = thumb
 
-        // 탭 = 열기, 좌우 스와이프 = 닫기
+        // 탭 = 열기, 좌우 스와이프 = 닫기, 길게 = 메뉴
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         var downX = 0f
         var dragging = false
+        var longFired = false
+        val longPress = Runnable { longFired = true; haptic(); cell.anim(300, Spring(0.6f)).scaleX(1f).scaleY(1f).start(); showCardMenu(t, thumb, cell) }
         thumb.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; dragging = false; cell.anim(120).scaleX(0.96f).scaleY(0.96f).start() }
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; dragging = false; longFired = false
+                    cell.anim(120).scaleX(0.96f).scaleY(0.96f).start()
+                    main.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX
-                    if (!dragging && abs(dx) > slop) { dragging = true; cell.parent.requestDisallowInterceptTouchEvent(true) }
+                    if (!dragging && !longFired && abs(dx) > slop) { dragging = true; main.removeCallbacks(longPress); cell.parent.requestDisallowInterceptTouchEvent(true) }
                     if (dragging) { cell.translationX = dx; cell.alpha = 1f - min(abs(dx) / cell.width, 1f) * 0.8f }
                 }
                 MotionEvent.ACTION_UP -> {
+                    main.removeCallbacks(longPress)
                     val dx = e.rawX - downX
-                    if (dragging && abs(dx) > cell.width * 0.35f) closeFromOverview(t, cell, if (dx > 0) 1 else -1)
+                    if (longFired) Unit
+                    else if (dragging && abs(dx) > cell.width * 0.35f) closeFromOverview(t, cell, if (dx > 0) 1 else -1)
                     else if (dragging) cell.anim(480, Spring(0.6f)).translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).start()
                     else { cell.anim(380, Spring(0.55f)).scaleX(1f).scaleY(1f).start(); closeOverview(t) }
                 }
-                MotionEvent.ACTION_CANCEL -> cell.anim(420, Spring(0.6f)).translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).start()
+                MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(longPress)
+                    cell.anim(420, Spring(0.6f)).translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).start()
+                }
             }
             true
         }
@@ -1850,11 +3179,11 @@ class MainActivity : Activity() {
         haptic()
         cell.anim(220).translationX(dir * cell.width * 1.1f).alpha(0f).withEndAction {
             val before = cardThumbs.mapValues { rectOf(it.value.parent as View) }
-            val wasLast = tabs.size == 1
+            val wasLast = groupTabs().size == 1
             closeTab(t)
             if (wasLast) { closeOverview(active, animate = false); return@withEndAction }
             buildGrid()
-            overviewGrid.post {
+            overviewCards.post {
                 // 남은 카드가 새 위치로 미끄러져 들어감 (FLIP)
                 cardThumbs.forEach { (tab, v) ->
                     val c = v.parent as View
@@ -1907,22 +3236,13 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    // ════════════════════════════════ 공용 ════════════════════════════════
-
-    private fun share(url: String) {
-        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))
-    }
-
-    private fun copy(text: String) {
-        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("link", text))
-        if (Build.VERSION.SDK_INT < 33) toast("복사됨")
-    }
+    // ════════════════════════════════ 알림 알약 ════════════════════════════════
 
     /** iOS 스타일 알림 알약 (상단에서 내려옴) */
     private fun toast(msg: String) {
         val p = GlassView(this).apply { cornerRadius = dp(22); tint = pal.menuGlass; dark = pal.dark; backdrop = content; elevation = dp(16) }
         p.addView(TextView(this).apply { text = msg; sp(14f, medium = true); setTextColor(pal.label); setPadding(dpi(20), dpi(12), dpi(20), dpi(12)); maxLines = 2 }, flp(WRAP, WRAP))
-        root.addView(p, flp(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = insetTop + dpi(8) })
+        root.addView(p, flp(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = insetTop + dpi(8) + if (topBar) barArea else 0 })
         p.alpha = 0f; p.translationY = -dp(40); p.scaleX = 0.8f; p.scaleY = 0.8f
         p.anim(520, Spring(0.72f)).alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).start()
         root.postDelayed({ p.anim(260).alpha(0f).translationY(-dp(30)).withEndAction { root.removeView(p) }.start() }, 1700)

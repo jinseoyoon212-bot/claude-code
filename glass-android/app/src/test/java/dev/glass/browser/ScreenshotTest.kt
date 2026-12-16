@@ -97,9 +97,30 @@ class ScreenshotTest {
         a.onBackPressed()
         settle()
 
-        a.openLibrary(1); shot(a, "${p}09_history")
+        a.openLibrary(2); shot(a, "${p}09_history")
         a.onBackPressed()
         settle()
         a.openLibrary(0); shot(a, "${p}10_favorites")
+        a.onBackPressed(); settle()
+
+        a.openSettings(); shot(a, "${p}11_settings")
+        a.onBackPressed(); settle()
+        a.showAlert("example.com", "이 페이지의 메시지입니다. 계속하시겠습니까?", listOf(MainActivity.ABtn("취소"), MainActivity.ABtn("확인", 1)))
+        shot(a, "${p}12_alert")
+        a.onBackPressed(); settle()
+        a.showOverview(null); settle(); a.showOverviewMenu(); shot(a, "${p}13_overview_menu")
+        a.onBackPressed(); settle(); a.onBackPressed(); settle()
+        a.openDownloads(); shot(a, "${p}14_downloads")
+        a.onBackPressed(); settle()
+        a.setTopBar(true); a.newTab(null); shot(a, "${p}15_top_bar")
+        a.setTopBar(false)
+    }
+
+    @Test fun private_() {
+        seedHistory()
+        val a = Robolectric.buildActivity(PrivateActivity::class.java).setup().get()
+        settle()
+        a.stopEditing()
+        shot(a, "16_private")
     }
 }

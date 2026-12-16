@@ -175,12 +175,17 @@ object IconCache {
 class Store(ctx: Context) {
     class Site(var title: String, val url: String)
     class Visit(var title: String, val url: String, var time: Long)
+    class ReadItem(var title: String, val url: String, val time: Long, var read: Boolean = false)
 
     private val prefs = ctx.getSharedPreferences("glass_store", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
     private val saver = Runnable { save() }
     val favorites = mutableListOf<Site>()
     val history = mutableListOf<Visit>()
+    val reading = mutableListOf<ReadItem>()
+    val downloads = mutableListOf<Long>()
+    /** 개인 정보 보호 모드에서는 디스크에 기록하지 않음 */
+    var persist = true
 
     init {
         val fav = prefs.getString("favorites", null)
@@ -199,11 +204,25 @@ class Store(ctx: Context) {
             val a = JSONArray(prefs.getString("history", "[]"))
             for (i in 0 until a.length()) a.getJSONObject(i).let { history += Visit(it.optString("t"), it.optString("u"), it.optLong("d")) }
         }
+        runCatching {
+            val a = JSONArray(prefs.getString("reading", "[]"))
+            for (i in 0 until a.length()) a.getJSONObject(i).let { reading += ReadItem(it.optString("t"), it.optString("u"), it.optLong("d"), it.optBoolean("r")) }
+        }
+        runCatching {
+            val a = JSONArray(prefs.getString("downloads", "[]"))
+            for (i in 0 until a.length()) downloads += a.getLong(i)
+        }
     }
 
     private fun scheduleSave() { main.removeCallbacks(saver); main.postDelayed(saver, 600) }
 
     fun save() {
+        if (!persist) return
+        val r = JSONArray()
+        reading.forEach { r.put(JSONObject().put("t", it.title).put("u", it.url).put("d", it.time).put("r", it.read)) }
+        val dl = JSONArray()
+        downloads.takeLast(100).forEach { dl.put(it) }
+        prefs.edit().putString("reading", r.toString()).putString("downloads", dl.toString()).apply()
         val f = JSONArray()
         favorites.forEach { f.put(JSONObject().put("t", it.title).put("u", it.url)) }
         val h = JSONArray()
@@ -244,6 +263,36 @@ class Store(ctx: Context) {
 
     fun removeVisit(v: Visit) { history.remove(v); scheduleSave() }
     fun clearHistory() { history.clear(); scheduleSave() }
+    fun clearHistory(since: Long) { history.removeAll { it.time >= since }; scheduleSave() }
+
+    fun editFavorite(s: Site, title: String, url: String) {
+        val i = favorites.indexOf(s)
+        if (i < 0) return
+        favorites[i] = Site(title.ifBlank { hostOf(url) }, url)
+        scheduleSave()
+    }
+
+    fun moveFavorite(s: Site, dir: Int) {
+        val i = favorites.indexOf(s)
+        val j = i + dir
+        if (i < 0 || j !in favorites.indices) return
+        favorites.removeAt(i); favorites.add(j, s)
+        scheduleSave()
+    }
+
+    fun inReading(url: String) = reading.any { norm(it.url) == norm(url) }
+    fun addReading(title: String, url: String) {
+        if (inReading(url)) return
+        reading.add(0, ReadItem(title.ifBlank { hostOf(url) }, url, System.currentTimeMillis()))
+        scheduleSave()
+    }
+    fun removeReading(r: ReadItem) { reading.remove(r); scheduleSave() }
+    fun markRead(url: String, read: Boolean = true) {
+        reading.filter { norm(it.url) == norm(url) }.forEach { it.read = read }
+        scheduleSave()
+    }
+    fun addDownload(id: Long) { downloads += id; scheduleSave() }
+    fun removeDownload(id: Long) { downloads.remove(id); scheduleSave() }
 
     /** 자주 방문한 사이트: 호스트별 방문 횟수 순 (즐겨찾기에 있는 호스트 제외) */
     fun frequent(limit: Int): List<Site> {
@@ -262,6 +311,67 @@ class Store(ctx: Context) {
         return all.filter { it.title.lowercase().contains(s) || norm(it.url).lowercase().contains(s) }
             .distinctBy { norm(it.url) }.take(limit)
     }
+}
+
+/** iOS 스위치 (51×31, 초록 트랙 + 흰 손잡이, 스프링 이동) */
+class IosSwitch(context: Context, initial: Boolean, private val onChange: (Boolean) -> Unit) : View(context) {
+    var checked = initial
+        private set
+    private var pos = if (initial) 1f else 0f
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val d = context.resources.displayMetrics.density
+    var offColor = 0x29787880
+    var onColor = 0xFF34C759.toInt()
+
+    init {
+        isClickable = true
+        setOnClickListener { set(!checked, true) }
+        elevation = 0f
+    }
+
+    fun set(v: Boolean, notify: Boolean) {
+        if (v == checked) return
+        checked = v
+        android.animation.ValueAnimator.ofFloat(pos, if (v) 1f else 0f).apply {
+            duration = 380; interpolator = Spring(0.75f, 14f)
+            addUpdateListener { pos = it.animatedValue as Float; invalidate() }
+        }.start()
+        performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+        if (notify) onChange(v)
+    }
+
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((51 * d).toInt(), (31 * d).toInt())
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
+        val p = pos.coerceIn(0f, 1f)
+        paint.color = android.animation.ArgbEvaluator().evaluate(p, offColor, onColor) as Int
+        c.drawRoundRect(0f, 0f, w, h, r, r, paint)
+        val kr = r - 2 * d
+        val cx = r + (w - 2 * r) * pos
+        paint.color = 0x22000000
+        c.drawCircle(cx, r + d, kr, paint)
+        paint.color = Color.WHITE
+        c.drawCircle(cx, r, kr, paint)
+    }
+}
+
+/** 홈 화면 바로가기 아이콘용 글자 타일 */
+fun letterBitmap(title: String, url: String, size: Int): Bitmap {
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(bmp)
+    val host = hostOf(url)
+    val colors = intArrayOf(0xFF007AFF.toInt(), 0xFF34C759.toInt(), 0xFFFF9500.toInt(), 0xFFAF52DE.toInt(), 0xFFFF2D55.toInt(), 0xFF5856D6.toInt(), 0xFF30B0C7.toInt())
+    val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    p.color = colors[abs(host.hashCode()) % colors.size]
+    c.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+    p.color = Color.WHITE
+    p.textSize = size * 0.5f
+    p.typeface = Typeface.DEFAULT_BOLD
+    p.textAlign = android.graphics.Paint.Align.CENTER
+    val ch = (title.ifBlank { host }.firstOrNull { it.isLetterOrDigit() } ?: '?').uppercase()
+    c.drawText(ch, size / 2f, size / 2f - (p.descent() + p.ascent()) / 2, p)
+    return bmp
 }
 
 /** 탭 썸네일: 너비에 맞추고 위쪽 기준으로 잘라냄 */
