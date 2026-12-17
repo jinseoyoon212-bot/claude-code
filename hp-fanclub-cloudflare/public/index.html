@@ -259,6 +259,36 @@ form.cform{display:flex;align-items:flex-end;gap:6px}
 .brand{display:block;width:clamp(130px,22vw,220px);aspect-ratio:900/422;background:var(--ink);-webkit-mask:url(logo.png) center/contain no-repeat;mask:url(logo.png) center/contain no-repeat}
 .cert-logo{display:block;margin:0 auto 10px;width:min(250px,62%);aspect-ratio:900/422;background:#1b1b1b;-webkit-mask:url(logo.png) center/contain no-repeat;mask:url(logo.png) center/contain no-repeat}
 .legal{text-align:center;font-size:13px;color:var(--soft);margin:14px 12px 4px}
+/* ---- smooth motion (transform/opacity only) ---- */
+.view{animation:viewin .24s cubic-bezier(.22,.9,.28,1)}
+@keyframes viewin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+button,.nav,.chip,.opt,.fcard,.mini,.toggle,.btn,.ib,.sendbtn,.tools button,#emojiPanel button{transition:background-color .18s ease,color .18s ease,border-color .18s ease,transform .18s cubic-bezier(.22,.9,.28,1),opacity .18s ease,box-shadow .18s ease}
+.btn:not(:disabled):hover,.toggle:hover,.mini:hover,nav.tabs button:hover,.filters button:hover{transform:translateY(-1px)}
+.btn:not(:disabled):active,.toggle:active,.mini:active,nav.tabs button:active,.filters button:active,.opt:active,.chip:active{transform:scale(.96)}
+.opt:hover{transform:translateX(3px)}
+.note{transition:transform .25s cubic-bezier(.22,.9,.28,1),box-shadow .25s ease}
+.note:hover{transform:rotate(0deg) translateY(-3px);box-shadow:0 10px 18px rgba(0,0,0,.22)}
+.ch{transition:transform .22s cubic-bezier(.22,.9,.28,1),box-shadow .22s ease}
+.ch:hover{transform:translateY(-3px);box-shadow:0 8px 16px rgba(0,0,0,.14)}
+.row.sel .tools{animation:popin .2s cubic-bezier(.22,.9,.28,1.2);transform-origin:top left}
+.row.me.sel .tools{transform-origin:top right}
+.chip{animation:popin .22s cubic-bezier(.22,.9,.28,1.3)}
+@keyframes popin{from{opacity:0;transform:scale(.82) translateY(-4px)}to{opacity:1;transform:none}}
+.cchip{animation:chipin .22s cubic-bezier(.22,.9,.28,1)}
+@keyframes chipin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+#emojiPanel:not([hidden]){animation:popin .18s cubic-bezier(.22,.9,.28,1);transform-origin:bottom left}
+.toast:not([hidden]){animation:toastin .28s cubic-bezier(.22,.9,.28,1)}
+@keyframes toastin{from{opacity:0;transform:translate(-50%,16px)}to{opacity:1;transform:translate(-50%,0)}}
+dialog[open]{animation:dlgin .22s cubic-bezier(.22,.9,.28,1)}
+dialog[open]::backdrop{animation:fadein .22s ease-out}
+@keyframes dlgin{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+.lb:not([hidden]){animation:fadein .18s ease-out}
+.lb:not([hidden]) img{animation:lbimg .26s cubic-bezier(.22,.9,.28,1)}
+@keyframes lbimg{from{transform:scale(.92)}to{transform:none}}
+.tobottom:not([hidden]){animation:popin .2s cubic-bezier(.22,.9,.28,1.2)}
+.feed{scroll-behavior:auto}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
@@ -695,7 +725,7 @@ function inner(m,first){const mine=me&&m.cid===me.char;
  const q=m.reply?`<div class="quote" data-q="${m.reply.id}"><b>${esc(m.reply.name||'Message')}</b><span>${m.reply.deleted?'Deleted message':esc(m.reply.text||(m.reply.file?'Attachment':''))}</span></div>`:'';
  let a='';const f=m.file;
  if(f){if(f.gone)a='<div class="fcard gone">File is no longer available</div>';
-  else if(/^image\//.test(f.mime))a=`<div class="img" data-fid="${esc(f.id)}" style="${f.w&&f.h?`aspect-ratio:${f.w}/${f.h}`:'min-height:140px'}"><img alt="${esc(f.name)}"></div>`;
+  else if(/^image\//.test(f.mime))a=`<div class="img${blobs.has(f.id)?' ok':''}" data-fid="${esc(f.id)}" style="${f.w&&f.h?`aspect-ratio:${f.w}/${f.h}`:'min-height:140px'}"><img alt="${esc(f.name)}"${blobs.has(f.id)?` src="${blobs.get(f.id)}"`:''}></div>`;
   else a=`<button type="button" class="fcard" data-dl="${esc(f.id)}" data-n="${esc(f.name)}">${IC.file}<span><b>${esc(f.name)}</b><small>${fmtSize(f.size)} · tap to download</small></span></button>`}
  const rx=Object.entries(m.reactions||{}).filter(([,v])=>v.length).map(([e,v])=>`<button type="button" class="chip${me&&v.includes(me.char)?' mine':''}" data-r="${esc(e)}">${e}<b>${v.length}</b></button>`).join('');
  const st=mine?`<span class="tick">${m.pending?IC.clock:m.failed?'!':IC.tick}</span>`:'';
@@ -710,7 +740,7 @@ function makeRow(m){const mine=me&&m.cid===me.char,dk=dayKey(m.ts);
  row.style.setProperty('--c',houseColor(m.house));row.innerHTML=rowHTML(m,first);feed.appendChild(row);
  lastCid=m.cid;lastTs=m.ts;lastDay=dk;return row}
 function patch(row,m){row.querySelector('.bub').innerHTML=inner(m,row.dataset.first==='1');row.classList.toggle('deleted',!!m.deleted);row.classList.toggle('pend',!!m.pending);row.classList.toggle('failed',!!m.failed);hydrate(row)}
-function hydrate(row){row.querySelectorAll('.img[data-fid]').forEach(d=>{const id=d.dataset.fid,img=d.querySelector('img');img.onload=()=>d.classList.add('ok');
+function hydrate(row){row.querySelectorAll('.img[data-fid]').forEach(d=>{const id=d.dataset.fid,img=d.querySelector('img');if(img.getAttribute('src'))return;img.onload=()=>d.classList.add('ok');
  fileUrl(id).then(u=>{img.src=u}).catch(()=>{d.innerHTML='<div class="fcard gone">Could not load image</div>'})})}
 function b64blob(b64,mime){const bin=atob(b64),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return new Blob([u],{type:mime})}
 function fileUrl(id){if(blobs.has(id))return Promise.resolve(blobs.get(id));if(pendLoads.has(id))return pendLoads.get(id);
@@ -719,12 +749,10 @@ async function downloadFile(id,name){try{const f=await api('GET','/files/'+id),u
  a.href=u;a.download=name||f.name||'file';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}catch(e){toast(writeErr(e))}}
 
 /* ----- animation ----- */
-function animateIn(row,fromInput){if(reduced)return;const bub=row.querySelector('.bub'),mine=row.classList.contains('me');
- if(fromInput){const a=ta.getBoundingClientRect(),b=bub.getBoundingClientRect();
-  const dx=a.left+Math.min(a.width,220)/2-(b.left+b.width/2),dy=a.top+a.height/2-(b.top+b.height/2);
-  bub.animate([{transform:`translate(${dx}px,${dy}px) scale(.5)`,opacity:.2},{transform:'translate(0,0) scale(1)',opacity:1}],{duration:420,easing:'cubic-bezier(.2,.9,.25,1.08)'});
-  const shift=row.offsetHeight+10;[...feed.children].slice(-40,-1).forEach(el=>el.animate([{transform:`translateY(${shift}px)`},{transform:'translateY(0)'}],{duration:320,easing:'cubic-bezier(.2,.9,.3,1)'}))}
- else bub.animate([{transform:`translateX(${mine?26:-26}px) scale(.92)`,opacity:0},{transform:'none',opacity:1}],{duration:280,easing:'cubic-bezier(.2,.9,.3,1)'})}
+function animateIn(row,mineSend){if(reduced)return;const bub=row.querySelector('.bub'),mine=row.classList.contains('me');
+ bub.style.transformOrigin=mine?'100% 100%':'0% 100%';
+ bub.animate([{transform:`translateY(${mineSend?22:14}px) scale(${mineSend?.92:.96})`,opacity:0},{transform:'translateY(0) scale(1)',opacity:1}],
+  {duration:mineSend?360:300,easing:'cubic-bezier(.22,.9,.28,1)'})}
 
 /* ----- adding / polling ----- */
 function addMsg(m,animate){
@@ -845,7 +873,7 @@ function sendMsg(){if(!me||$('#sendBtn').disabled)return;const text=ta.value.tri
  const body={text,fileId:a?a.fileId:null,replyTo:replyTo?replyTo.id:null,nonce};
  ta.value='';grow();att=null;$('#fileIn').value='';replyTo=null;renderChips();select(null);
  const row=makeRow(m);row.dataset.id=m.id;row._body=body;rows.set(m.id,row);data.set(m.id,m);row.classList.add('pend');hydrate(row);
- toBottom(false);unseen=0;updPill();animateIn(row,true);ta.focus();deliver(m,row)}
+ unseen=0;animateIn(row,true);toBottom(true);updPill();ta.focus();deliver(m,row)}
 $('#sendForm').addEventListener('submit',e=>{e.preventDefault();sendMsg()});
 
 $('#attachBtn').innerHTML=IC.clip;$('#emojiBtn').innerHTML=IC.smile;$('#sendBtn').innerHTML=IC.send;$('#downIc').innerHTML=IC.down;
