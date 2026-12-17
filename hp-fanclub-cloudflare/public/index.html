@@ -296,6 +296,20 @@ dialog[open]::backdrop{animation:fadein .22s ease-out}
 .is-admin .notice .n-edit{display:block}
 .n-add{display:none;margin:8px 4px 0;border:2px dashed currentColor;background:none;color:inherit;border-radius:10px;padding:6px 12px;font:inherit;font-weight:800;cursor:pointer;opacity:.8}
 .is-admin .n-add:not([hidden]){display:inline-block}
+/* movies */
+.mv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
+.mv-card{--c:#7a1f2b;position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;min-height:190px;padding:16px;text-align:left;border:2px solid var(--ink);border-radius:14px 14px 14px 4px;color:#fff;font:inherit;overflow:hidden;background:linear-gradient(160deg,var(--c),#0d0f14 135%);transition:transform .2s cubic-bezier(.22,.9,.28,1),box-shadow .2s}
+.mv-card:hover{transform:translateY(-4px) rotate(-.6deg);box-shadow:0 10px 22px rgba(0,0,0,.28)}
+.mv-card .no{position:absolute;top:6px;right:12px;font-size:64px;font-weight:800;line-height:1;opacity:.28}
+.mv-card b{font-size:20px;line-height:1.2;font-weight:800}.mv-card small{opacity:.85;font-weight:700}.mv-card i{font-style:normal;opacity:.8;font-size:13px}
+#mv{width:min(560px,calc(100vw - 24px))}
+#mv h3{margin:0 0 2px}.mv-meta{margin:0 0 12px;color:var(--soft);font-weight:700}
+#mv p.mv-desc{margin:0 0 16px;line-height:1.55}
+.mv-btns{display:flex;flex-wrap:wrap;gap:10px}
+.mv-btns a{flex:1 1 200px;display:flex;align-items:center;justify-content:center;gap:6px;min-height:50px;padding:8px 14px;border-radius:12px;border:2px solid var(--ink);font-weight:800;text-decoration:none;text-align:center;transition:transform .15s}
+.mv-btns a:active{transform:scale(.97)}
+.mv-btns a.prime{background:#00a8e1;border-color:#00a8e1;color:#fff}.mv-btns a.coupang{background:#e52528;border-color:#e52528;color:#fff}
+.mv-close{margin-top:14px;width:100%}
 </style>
 </head>
 <body>
@@ -307,6 +321,7 @@ dialog[open]::backdrop{animation:fadein .22s ease-out}
     <nav class="tabs" role="tablist" aria-label="Sections">
       <button role="tab" id="t-board" aria-controls="board" aria-selected="true">Board</button>
       <button role="tab" id="t-chat" aria-controls="chat" aria-selected="false">Chat room</button>
+      <button role="tab" id="t-movies" aria-controls="movies" aria-selected="false">Movies</button>
       <button role="tab" id="t-test" aria-controls="test" aria-selected="false">HPFT</button>
     </nav>
   </header>
@@ -395,6 +410,13 @@ dialog[open]::backdrop{animation:fadein .22s ease-out}
     </section>
 
     <!-- TEST -->
+    <!-- MOVIES -->
+    <section id="movies" class="view" role="tabpanel" aria-labelledby="t-movies" hidden>
+      <div class="sec"><h2>The 8 films</h2><p class="sample" style="margin:0 0 14px">Tap a film for the story and where to watch it.</p>
+      <div class="mv-grid" id="mvGrid"></div>
+      <p class="sample">Links open Prime Video and Coupang Play in a new tab. Whether a film is included in your plan or needs rent/purchase depends on your country and subscription.</p></div>
+    </section>
+
     <section id="test" class="view" role="tabpanel" aria-labelledby="t-test" hidden>
       <div id="testStart" class="start">
         <svg class="logo" id="logoA" width="120" height="120" viewBox="0 0 120 120" aria-label="HPFT logo"></svg>
@@ -434,9 +456,9 @@ const tabs=[...document.querySelectorAll('[role=tab]')];
 function show(id){tabs.forEach(t=>{const on=t.getAttribute('aria-controls')===id;t.setAttribute('aria-selected',on);document.getElementById(t.getAttribute('aria-controls')).hidden=!on});
  if(location.hash.slice(1)!==id)history.replaceState(null,'','#'+id);if(id==='chat'&&chatReady){pollChat();toBottom(false)}}
 tabs.forEach(t=>t.addEventListener('click',()=>show(t.getAttribute('aria-controls'))));
-const startTab=['board','chat','test'].includes(location.hash.slice(1))?location.hash.slice(1):'board';
+const startTab=['board','chat','movies','test'].includes(location.hash.slice(1))?location.hash.slice(1):'board';
 show(startTab);
-addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(['board','chat','test'].includes(h))show(h)});
+addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(['board','chat','movies','test'].includes(h))show(h)});
 
 /* ---------- data ---------- */
 const HOUSES={
@@ -707,6 +729,41 @@ function showRoom(){const ok=!!me;syncPush();$('#loginForm').hidden=ok;$('#room'
 $('#logout').addEventListener('click',async()=>{try{await api('POST','/logout',{which:'member'})}catch(e){}
  tok.m=null;store.set('hp.mt',null);me=null;resetFeed();applyRole();showRoom()});
 
+/* ---------- movies ---------- */
+const CP='https://www.coupangplay.com/',PV='https://www.primevideo.com/detail/';
+const MOVIES=[
+ {n:1,t:"Harry Potter and the Sorcerer's Stone",ko:'해리 포터와 마법사의 돌',y:2001,d:'Chris Columbus',c:'#9b1c2c',
+  s:"On his eleventh birthday, an unloved boy under the stairs learns he is a wizard. At Hogwarts he finds his first real friends, a three-headed dog guarding a secret, and the Philosopher's Stone that someone is desperate to steal.",
+  p:PV+'0N8WYH0W6L7Q0ODHGQCHMMRH4R',c2:CP+'en/content/9b26a526-443f-4376-a85f-52037f8e7ffc'},
+ {n:2,t:'Harry Potter and the Chamber of Secrets',ko:'해리 포터와 비밀의 방',y:2002,d:'Chris Columbus',c:'#1f6b3a',
+  s:'Strange whispers, petrified students and a message written in blood: the Chamber of Secrets has been opened again. Harry must find out who is behind it before Hogwarts is forced to close.',
+  p:PV+'0R9T1YYWU54G4KKG8BIWWK2STE',c2:CP+'content/e3a770bc-c40f-4637-90d7-188412a3ae76'},
+ {n:3,t:'Harry Potter and the Prisoner of Azkaban',ko:'해리 포터와 아즈카반의 죄수',y:2004,d:'Alfonso Cuarón',c:'#2f4a7d',
+  s:'Sirius Black, the notorious prisoner who escaped Azkaban, is said to be hunting Harry. With Dementors at the gates and a secret about his parents closing in, his third year turns dark.',
+  p:PV+'0O76EJ1MXDUQDTJV8IF40WA49C',c2:CP+'content/e9916716-8d5b-4e27-a076-cc14d2ba4fa9'},
+ {n:4,t:'Harry Potter and the Goblet of Fire',ko:'해리 포터와 불의 잔',y:2005,d:'Mike Newell',c:'#b5651d',
+  s:'Harry is mysteriously chosen as a fourth champion in the dangerous Triwizard Tournament. Dragons, merfolk and a maze stand in his way, and something far darker is waiting at the end.',
+  p:PV+'0U8DDDTTE7YEBHTSN7OYXN0BWR',c2:CP+'en/content/918de384-1961-4b86-837c-775f49d12c27'},
+ {n:5,t:'Harry Potter and the Order of the Phoenix',ko:'해리 포터와 불사조 기사단',y:2007,d:'David Yates',c:'#6a2c70',
+  s:'The Ministry refuses to believe Voldemort has returned, and a new teacher, Dolores Umbridge, takes over Hogwarts. Harry teaches his friends to defend themselves and joins the secret Order of the Phoenix.',
+  p:PV+'0TR4UU8NVQI5MTFWI8EDNP6JE9',c2:CP+'content/ab6ef342-30d1-43db-adeb-84bf8dbe9d6f'},
+ {n:6,t:'Harry Potter and the Half-Blood Prince',ko:'해리 포터와 혼혈 왕자',y:2009,d:'David Yates',c:'#2c6e73',
+  s:"Dumbledore shows Harry Voldemort's past through memories while a battered old potions book gives Harry an edge. Meanwhile Draco Malfoy is hiding a dangerous mission inside the castle.",
+  p:PV+'Harry-Potter-and-the-Half-Blood-Prince/0TZVVH2RSQD0SA85R3EFS7R3V6',c2:CP+'content/fa141d9b-2d4e-4019-8951-79824bc7c140'},
+ {n:7,t:'Harry Potter and the Deathly Hallows – Part 1',ko:'해리 포터와 죽음의 성물 1부',y:2010,d:'David Yates',c:'#4a4f57',
+  s:'Hogwarts is no longer safe. Harry, Ron and Hermione go on the run to hunt down and destroy the Horcruxes that keep Voldemort alive, and a legend of three magical objects begins to matter.',
+  p:PV+'0N4SXOJTJ2MHYF5FP83P84G7RL',c2:CP+'content/f96e7fd4-1dd3-4518-837d-ca0ed982fb67'},
+ {n:8,t:'Harry Potter and the Deathly Hallows – Part 2',ko:'해리 포터와 죽음의 성물 2부',y:2011,d:'David Yates',c:'#8a3b12',
+  s:'The final battle for Hogwarts begins. Harry races to find the last Horcruxes and face Voldemort, and long-kept secrets are revealed as friends and enemies fight for the school.',
+  p:PV+'0K34FKPLFE01DV0I8HITAS2MD7',c2:CP+'content/6dd4da5f-f27e-4688-bd55-0bae979371b3'}];
+$('#mvGrid').innerHTML=MOVIES.map((m,i)=>`<button class="mv-card" type="button" data-i="${i}" style="--c:${m.c}"><span class="no" aria-hidden="true">${m.n}</span><b>${esc(m.t.replace('Harry Potter and the ','').replace('Harry Potter and ',''))}</b><small>${m.y}</small><i>${esc(m.ko)}</i></button>`).join('');
+const mvDlg=document.createElement('dialog');mvDlg.id='mv';document.body.appendChild(mvDlg);
+$('#mvGrid').addEventListener('click',e=>{const b=e.target.closest('.mv-card');if(!b)return;const m=MOVIES[+b.dataset.i];
+ mvDlg.innerHTML=`<h3>${esc(m.t)}</h3><p class="mv-meta">${m.y} · Directed by ${esc(m.d)} · ${esc(m.ko)}</p><p class="mv-desc">${esc(m.s)}</p>
+  <div class="mv-btns"><a class="prime" href="${m.p}" target="_blank" rel="noopener noreferrer">▶ Watch on Prime Video</a><a class="coupang" href="${m.c2}" target="_blank" rel="noopener noreferrer">▶ Watch on Coupang Play</a></div>
+  <button class="btn ghost mv-close" type="button">Close</button>`;mvDlg.showModal()});
+mvDlg.addEventListener('click',e=>{if(e.target===mvDlg||e.target.closest('.mv-close'))mvDlg.close()});
+
 /* ---------- push notifications ---------- */
 const pushOK='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
 let pushSub=null,pushChar=null;
@@ -729,7 +786,7 @@ async function togglePush(){
   toast('Notifications are on: announcements, new meetings'+(me?' and new chat messages.':'. Log in to the chat to also get chat messages.'))}
  catch(e){toast('Could not turn notifications on: '+(e&&e.message||'unknown error'))}}
 $('#pushBtn').addEventListener('click',togglePush);
-if(pushOK)navigator.serviceWorker.addEventListener('message',e=>{const t=e.data&&e.data.tab;if(['board','chat','test'].includes(t))show(t)});
+if(pushOK)navigator.serviceWorker.addEventListener('message',e=>{const t=e.data&&e.data.tab;if(['board','chat','movies','test'].includes(t))show(t)});
 initPush();
 
 /* ---------- chat (Telegram-style) ---------- */
