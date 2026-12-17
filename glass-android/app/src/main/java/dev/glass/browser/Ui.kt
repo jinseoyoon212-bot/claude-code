@@ -52,7 +52,10 @@ class Palette(val dark: Boolean, blur: Boolean) {
     val blue = c(0xFF007AFF, 0xFF0A84FF)
     val red = c(0xFFFF3B30, 0xFFFF453A)
     val ripple = c(0x1A000000, 0x33FFFFFF)
-    val glass = if (blur) c(0x70F7F7F7, 0x66222224) else c(0xF0F9F9F9, 0xF0252527)
+    /** 밝은 내용 위 / 어두운 내용 위 유리 (리퀴드 글래스는 뒤 내용에 따라 둘 사이를 오간다) */
+    val glassLight = (if (blur) 0x70F7F7F7 else 0xF0F9F9F9).toInt()
+    val glassDark = (if (blur) 0x66222224 else 0xF0252527).toInt()
+    val glass = if (dark) glassDark else glassLight
     val menuGlass = if (blur) c(0xD1F6F6F6, 0xC72C2C2E) else c(0xFAF6F6F6, 0xFA2C2C2E)
 }
 

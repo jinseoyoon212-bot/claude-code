@@ -281,6 +281,7 @@ open class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         pal = Palette(dark || isPrivate, Build.VERSION.SDK_INT >= 31)
+        barDark = pal.dark
         store = Store(this).apply { persist = !isPrivate }
         settings = Settings(this)
         blockTrackers = settings.preventTracking
@@ -579,7 +580,7 @@ open class MainActivity : Activity() {
         tint = pal.glass
         dark = pal.dark
         backdrop = backdropView
-        elevation = dp(8)
+        elevation = dp(14)
         liquidPress = grow
         isClickable = true
         setOnClickListener { onClick() }
@@ -699,7 +700,7 @@ open class MainActivity : Activity() {
             }
         }
         capsule = GlassView(this).apply {
-            cornerRadius = dp(25); tint = pal.glass; dark = pal.dark; backdrop = content; elevation = dp(8); liquidPress = 0.025f
+            cornerRadius = dp(25); tint = pal.glass; dark = pal.dark; backdrop = content; elevation = dp(14); liquidPress = 0.025f
         }
         normalBox = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(4), 0, dpi(4), 0) }
         pageMenuBtn = smallIcon(R.drawable.ic_textformat) { showPageMenu() }
@@ -790,7 +791,7 @@ open class MainActivity : Activity() {
         barHolder.addView(fullRow, flp(MATCH, dpi(50), Gravity.BOTTOM))
 
         // ─── 스크롤 시 축소된 주소 알약 ───
-        miniBar = glassButton(dp(17), grow = 0.08f) { setMinimized(false) }.apply { visibility = View.GONE; elevation = dp(6) }
+        miniBar = glassButton(dp(17), grow = 0.08f) { setMinimized(false) }.apply { visibility = View.GONE; elevation = dp(12) }
         miniText = TextView(this).apply { sp(13f, medium = true); setTextColor(pal.label); maxLines = 1; gravity = Gravity.CENTER; setPadding(dpi(18), 0, dpi(18), 0) }
         miniBar.addView(miniText, flp(WRAP, MATCH, Gravity.CENTER))
         barHolder.addView(miniBar, flp(WRAP, dpi(34), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
@@ -832,7 +833,7 @@ open class MainActivity : Activity() {
 
         // ─── 클래식 툴바 (주소창과 분리된 아이콘 줄, 항상 화면 아래) ───
         toolHolder = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(dpi(12), 0, dpi(12), 0); visibility = View.GONE }
-        toolBar = GlassView(this).apply { cornerRadius = dp(25); tint = pal.glass; dark = pal.dark; backdrop = content; elevation = dp(8) }
+        toolBar = GlassView(this).apply { cornerRadius = dp(25); tint = pal.glass; dark = pal.dark; backdrop = content; elevation = dp(14) }
         toolInner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(6), 0, dpi(6), 0) }
         toolBar.addView(toolInner, flp(MATCH, MATCH))
         toolHolder.addView(toolBar, flp(MATCH, dpi(50)))
@@ -894,8 +895,7 @@ open class MainActivity : Activity() {
         fullRow.layoutTransition = lt
         toolShown = false
         toolHolder.visibility = View.GONE
-        if (::pages.isInitialized && active != null) syncUi()
-        if (::statusStrip.isInitialized) applyLayout()
+        if (::statusStrip.isInitialized) { setBarTone(barDark, animate = false); applyLayout() }
     }
 
     private fun registerTool(id: String, v: View, img: ImageView) {
@@ -974,16 +974,16 @@ open class MainActivity : Activity() {
         }
         each("reader") {
             it.alpha = if (t.readerAvailable || t.reader) 1f else 0.3f
-            it.imageTintList = ColorStateList.valueOf(if (t.reader) pal.blue else pal.label)
+            it.imageTintList = ColorStateList.valueOf(if (t.reader) barBlue else barLabel)
         }
         each("favorite") {
             val fav = page && store.isFavorite(t.url)
             it.alpha = if (page) 1f else 0.3f
             it.setImageResource(if (fav) R.drawable.ic_star_fill else R.drawable.ic_star)
-            it.imageTintList = ColorStateList.valueOf(if (fav) pal.blue else pal.label)
+            it.imageTintList = ColorStateList.valueOf(if (fav) barBlue else barLabel)
         }
         listOf("share", "find", "translate", "desktop").forEach { id -> each(id) { it.alpha = if (page) 1f else 0.3f } }
-        each("listen") { it.alpha = if (page || t.reader) 1f else 0.3f; it.imageTintList = ColorStateList.valueOf(if (speaking) pal.blue else pal.label) }
+        each("listen") { it.alpha = if (page || t.reader) 1f else 0.3f; it.imageTintList = ColorStateList.valueOf(if (speaking) barBlue else barLabel) }
         each("desktop") { it.setImageResource(if (t.desktop) R.drawable.ic_phone else R.drawable.ic_desktop) }
     }
 
@@ -1119,6 +1119,7 @@ open class MainActivity : Activity() {
         setMinimized(false)
         syncUi()
         updateOverlays()
+        scheduleTone(250)
     }
 
     private fun closeTab(t: Tab) {
@@ -1371,7 +1372,7 @@ open class MainActivity : Activity() {
                     view.evaluateJavascript(THEME_JS) { r -> t.themeColor = parseCssColor(r); if (t === active) applyStatusColor() }
                     checkReader(t)
                 }
-                if (t === active) { syncUi(); endRefresh() }
+                if (t === active) { syncUi(); endRefresh(); scheduleTone(350) }
             }
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 t.url = url
@@ -1541,6 +1542,88 @@ open class MainActivity : Activity() {
         scrollAcc += dy
         if (scrollAcc > dpi(30) && y > dpi(80)) setMinimized(true)
         else if (scrollAcc < -dpi(40) || y <= 0) setMinimized(false)
+        scheduleTone(140)
+    }
+
+    // ════════════════════════════════ 적응형 유리 (밝은/어두운 내용) ════════════════════════════════
+
+    /** 바 유리가 지금 어두운 톤인지. 리퀴드 글래스처럼 뒤 내용이 어두우면 유리도 어두워지고 아이콘은 흰색이 된다 */
+    private var barDark = false
+    private val barLabel get() = if (barDark) Color.WHITE else Color.BLACK
+    private val barLabel2 get() = if (barDark) 0x99EBEBF5.toInt() else 0x993C3C43.toInt()
+    private val barBlue get() = if (barDark) 0xFF0A84FF.toInt() else 0xFF007AFF.toInt()
+    private val toneSampler = Runnable { sampleTone() }
+    private var toneAnim: ValueAnimator? = null
+
+    private fun scheduleTone(delay: Long = 150) {
+        main.removeCallbacks(toneSampler)
+        main.postDelayed(toneSampler, delay)
+    }
+
+    private fun barGlasses(): List<GlassView> {
+        val out = mutableListOf(capsule, miniBar, toolBar, cancelBtn)
+        for (i in 0 until fullRow.childCount) (fullRow.getChildAt(i) as? GlassView)?.let { out += it }
+        return out.distinct()
+    }
+
+    /** 바 바로 바깥(곧 바 뒤로 들어올 내용)의 띠를 화면에서 읽어 평균 밝기를 잰다 */
+    internal fun sampleTone() {
+        if (overviewShowing || editing || alertLayer != null || !root.isAttachedToWindow || barHolder.height == 0 || root.width == 0) return
+        val loc = IntArray(2)
+        barHolder.getLocationInWindow(loc)
+        val band = dpi(26)
+        val y0 = if (topBar) loc[1] + barHolder.height + dpi(2) else loc[1] - band - dpi(2)
+        val src = Rect(0, max(0, y0), root.width, min(window.decorView.height, max(0, y0) + band))
+        if (src.height() <= 0) return
+        val bmp = Bitmap.createBitmap(max(1, src.width() / 8), max(1, src.height() / 4), Bitmap.Config.ARGB_8888)
+        try {
+            PixelCopy.request(window, src, bmp, { res ->
+                if (res != PixelCopy.SUCCESS) return@request
+                val px = IntArray(bmp.width * bmp.height)
+                bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                var sum = 0.0
+                for (c in px) sum += (0.2126 * Color.red(c) + 0.7152 * Color.green(c) + 0.0722 * Color.blue(c)) / 255.0
+                val lum = sum / px.size
+                // 경계에서 깜빡이지 않도록 두 문턱값 사이에서는 그대로 유지
+                if (lum < 0.36) setBarTone(true) else if (lum > 0.56) setBarTone(false)
+            }, main)
+        } catch (_: Throwable) {}
+    }
+
+    /** 유리 틴트는 부드럽게 바뀌고, 아이콘·글자 색은 유리가 중간 톤일 때 바뀐다 */
+    internal fun setBarTone(dark: Boolean, animate: Boolean = true) {
+        if (dark == barDark && animate) return
+        barDark = dark
+        toneAnim?.cancel()
+        val glasses = barGlasses()
+        val target = if (dark) pal.glassDark else pal.glassLight
+        if (!animate) {
+            glasses.forEach { it.tint = target; it.dark = dark; it.invalidate() }
+            applyBarColors()
+            return
+        }
+        val from = glasses.map { it.tint }
+        var swapped = false
+        val ev = ArgbEvaluator()
+        toneAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = SPRING_SMOOTH.duration; interpolator = SPRING_SMOOTH
+            addUpdateListener { a ->
+                val f = (a.animatedValue as Float).coerceIn(0f, 1f)
+                glasses.forEachIndexed { i, g -> g.tint = ev.evaluate(f, from[i], target) as Int; g.invalidate() }
+                if (!swapped && f >= 0.45f) { swapped = true; glasses.forEach { it.dark = dark }; applyBarColors() }
+            }
+            start()
+        }
+    }
+
+    private fun applyBarColors() {
+        val c = ColorStateList.valueOf(barLabel)
+        toolIcons.values.flatten().forEach { it.imageTintList = c }
+        (cancelBtn.getChildAt(0) as? ImageView)?.imageTintList = c
+        reloadBtn.imageTintList = c
+        domainIcon.imageTintList = ColorStateList.valueOf(barLabel2)
+        miniText.setTextColor(barLabel)
+        if (active != null) syncUi()
     }
 
     private var pullArmed = false
@@ -1717,7 +1800,7 @@ open class MainActivity : Activity() {
             domainIcon.visibility = View.VISIBLE
             domainIcon.setImageResource(if (isPrivate) R.drawable.ic_hand else R.drawable.ic_search)
             domainText.text = if (isPrivate) "개인 정보 보호 검색" else PLACEHOLDER
-            domainText.setTextColor(pal.label2)
+            domainText.setTextColor(barLabel2)
             pageMenuBtn.visibility = View.GONE
             reloadBtn.visibility = View.GONE
             miniText.text = "검색"
@@ -1727,10 +1810,10 @@ open class MainActivity : Activity() {
             domainIcon.visibility = if (insecure || t.errorCode == SSL_ERROR) View.VISIBLE else View.GONE
             domainIcon.setImageResource(R.drawable.ic_warning)
             domainText.text = if (insecure || t.errorCode == SSL_ERROR) "안전하지 않음 — $host" else host
-            domainText.setTextColor(pal.label)
+            domainText.setTextColor(barLabel)
             pageMenuBtn.visibility = View.VISIBLE
             pageMenuBtn.setImageResource(if (t.readerAvailable || t.reader) R.drawable.ic_reader else R.drawable.ic_textformat)
-            pageMenuBtn.imageTintList = ColorStateList.valueOf(if (t.reader) pal.blue else pal.label)
+            pageMenuBtn.imageTintList = ColorStateList.valueOf(if (t.reader) barBlue else barLabel)
             reloadBtn.visibility = View.VISIBLE
             reloadBtn.setImageResource(if (t.loading) R.drawable.ic_close else R.drawable.ic_reload)
             miniText.text = host
@@ -1869,6 +1952,9 @@ open class MainActivity : Activity() {
         userTyped = false
         setRowButtons(false)
         capsule.liquidPress = 0f
+        // 입력 중에는 뒤가 시작 페이지(앱 테마 색)이므로 유리도 앱 테마 톤으로
+        main.removeCallbacks(toneSampler)
+        setBarTone(pal.dark)
         cancelBtn.visibility = View.VISIBLE
         normalBox.anim(100).alpha(0f).withEndAction { if (editing) normalBox.visibility = View.GONE }.start()
         editBox.visibility = View.VISIBLE
@@ -1900,6 +1986,7 @@ open class MainActivity : Activity() {
         normalBox.anim(220).alpha(1f).start()
         suggestTask?.let { main.removeCallbacks(it) }
         syncUi()
+        scheduleTone(300)
         updateOverlays()
         applyInsets()
     }
@@ -3607,6 +3694,7 @@ open class MainActivity : Activity() {
         barHolder.spring(SPRING_SNAPPY).alpha(1f).translationY(barTy()).start()
         overviewShowing = false
         updateToolRow()
+        scheduleTone(450)
         overviewBar.anim(200).translationY(dp(100)).start()
         val endAll = {
             overview.visibility = View.GONE
@@ -3636,6 +3724,7 @@ open class MainActivity : Activity() {
         barHolder.spring(SPRING_SNAPPY).alpha(1f).translationY(barTy()).start()
         overviewShowing = false
         updateToolRow()
+        scheduleTone(450)
         overviewBar.anim(200).translationY(dp(100)).start()
         root.postDelayed({ startEditing() }, 240)
     }

@@ -43,6 +43,7 @@ class GlassView(context: Context) : FrameLayout(context) {
         set(v) { field = v; invalidateOutline(); invalidate() }
     var tint = 0x66FFFFFF
     var dark = false
+        set(v) { if (field != v) { field = v; updatePaints(); invalidate() } }
     var blurRadius = dp(4.5f)
     var refraction = dp(14f)
     var bezel = dp(20f)
@@ -91,6 +92,11 @@ class GlassView(context: Context) : FrameLayout(context) {
     init {
         setWillNotDraw(false)
         clipToOutline = true
+        // iOS 유리의 그림자: 방향성 그림자는 옅게, 주변 그림자는 넓게 → 부드럽게 퍼지는 그림자
+        if (Build.VERSION.SDK_INT >= 28) {
+            outlineSpotShadowColor = Color.argb(105, 0, 0, 0)
+            outlineAmbientShadowColor = Color.argb(255, 0, 0, 0)
+        }
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setRoundRect(0, 0, view.width, view.height, cornerRadius)
@@ -113,6 +119,12 @@ class GlassView(context: Context) : FrameLayout(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        updatePaints()
+    }
+
+    private fun updatePaints() {
+        val w = width; val h = height
+        if (w == 0 || h == 0) return
         val hi = if (dark) 150 else 235
         rimPaint.shader = LinearGradient(
             0f, 0f, w.toFloat(), h.toFloat(),

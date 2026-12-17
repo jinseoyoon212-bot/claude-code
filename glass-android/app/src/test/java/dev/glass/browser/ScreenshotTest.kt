@@ -125,11 +125,11 @@ class ScreenshotTest {
     }
 
     /** 색이 많은 가짜 페이지를 웹뷰 위에 깔아 유리 굴절을 확인 */
-    private fun addBackdrop(a: MainActivity) {
+    private fun addBackdrop(a: MainActivity, forceDark: Boolean? = null) {
         val f = MainActivity::class.java.getDeclaredField("content").apply { isAccessible = true }
         val content = f.get(a) as android.widget.FrameLayout
-        val dark = (a.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val dark = forceDark ?: ((a.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES)
         content.addView(SampleBackdrop(a, dark), 1, android.widget.FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -229,5 +229,20 @@ class ScreenshotTest {
         org.junit.Assert.assertSame(second, a.active)
         org.junit.Assert.assertNotSame(first, a.active)
         android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.javaPrimitiveType).invoke(null, 1f)
+    }
+
+    /** 적응형 유리: 라이트 모드라도 바 뒤가 어두우면 유리가 어두워지고 아이콘이 흰색으로 (반대도 마찬가지) */
+    @Test fun tone() = runTone("", true)
+
+    @Test @Config(qualifiers = "+night") fun toneDark() = runTone("dark_", false)
+
+    private fun runTone(p: String, backdropDark: Boolean) {
+        val a = launch()
+        a.navigate("https://example.com/")
+        addBackdrop(a, backdropDark)
+        settle()
+        a.sampleTone()
+        settle(3000)
+        shot(a, "${p}36_adaptive_glass")
     }
 }
