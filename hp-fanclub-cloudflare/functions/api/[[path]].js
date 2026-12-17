@@ -1,8 +1,8 @@
 // All API routes live here: /api/*   (Cloudflare Pages Functions + D1)
-const CHARS={'harry-potter':['Harry Potter','Gryffindor'],'hermione-granger':['Hermione Granger','Gryffindor'],'ron-weasley':['Ron Weasley','Gryffindor'],
+const CHARS={'harry-potter':['Harry Potter','Gryffindor'],'hermione-granger':['Hermione Granger','Gryffindor'],'ron-weasley':['Ron Weasley','Gryffindor'],'ginny-weasley':['Ginny Weasley','Gryffindor'],
 'albus-dumbledore':['Albus Dumbledore','Gryffindor'],'minerva-mcgonagall':['Minerva McGonagall','Gryffindor'],'rubeus-hagrid':['Rubeus Hagrid','Gryffindor'],
 'sirius-black':['Sirius Black','Gryffindor'],'neville-longbottom':['Neville Longbottom','Gryffindor'],'severus-snape':['Severus Snape','Slytherin'],
-'lord-voldemort':['Lord Voldemort','Slytherin'],'draco-malfoy':['Draco Malfoy','Slytherin'],'luna-lovegood':['Luna Lovegood','Ravenclaw'],'cedric-diggory':['Cedric Diggory','Hufflepuff']};
+'lord-voldemort':['Lord Voldemort','Slytherin'],'draco-malfoy':['Draco Malfoy','Slytherin'],'luna-lovegood':['Luna Lovegood','Ravenclaw'],'cho-chang':['Cho Chang','Ravenclaw'],'cedric-diggory':['Cedric Diggory','Hufflepuff']};
 // HPFT answer key (index of the correct option in the ORIGINAL option order). Kept on the server only.
 const KEY=[0,2,1,1,2,2,1,1,0,2,3,1,0,1,2], PASS_MAX_WRONG=2;
 const COLORS=['Yellow','Mint','Blue','Pink','Lilac'];
