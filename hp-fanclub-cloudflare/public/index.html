@@ -256,12 +256,14 @@ form.cform{display:flex;align-items:flex-end;gap:6px}
 .lb{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.88);cursor:zoom-out;padding:16px}
 .lb img{max-width:94vw;max-height:90vh;border-radius:8px}
 .hint-small{font-size:13px;color:var(--soft);margin:6px 4px 0}
+.brand{display:block;width:clamp(180px,32vw,320px);aspect-ratio:900/422;background:var(--ink);-webkit-mask:url(logo.png) center/contain no-repeat;mask:url(logo.png) center/contain no-repeat}
+.legal{text-align:center;font-size:13px;color:var(--soft);margin:14px 12px 4px}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="top">
-    <h1>Hogwarts Hangout <span>· HP fan club</span></h1>
+    <h1><span class="brand" role="img" aria-label="Harry Potter Fan Club"></span></h1>
     <nav class="tabs" role="tablist" aria-label="Sections">
       <button role="tab" id="t-board" aria-controls="board" aria-selected="true">Board</button>
       <button role="tab" id="t-chat" aria-controls="chat" aria-selected="false">Chat room</button>
@@ -376,6 +378,7 @@ form.cform{display:flex;align-items:flex-end;gap:6px}
   <dialog id="dlg"><form id="dlgForm" novalidate></form></dialog>
   <div class="lb" id="lb" hidden><img id="lbImg" alt=""></div>
   <div class="toast" id="toast" hidden><span id="toastTxt"></span><button id="toastUndo">Undo</button></div>
+  <p class="legal">Unofficial fan club site. Harry Potter characters, names and related indicia are trademarks of and © Warner Bros. Entertainment Inc.</p>
   <div class="tray" aria-hidden="true"><i style="background:#b3202a"></i><i style="background:#1f4fbf"></i><i style="background:#18794a"></i></div>
 </div>
 
