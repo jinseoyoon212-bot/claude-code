@@ -1017,9 +1017,9 @@ open class MainActivity : Activity() {
     private fun searchField(hintText: String, onChange: (String) -> Unit): Pair<LinearLayout, EditText> {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = roundRect(pal.fill, dp(10)); setPadding(dpi(8), 0, dpi(8), 0)
+            background = roundRect(pal.fill, dp(22)); setPadding(dpi(14), 0, dpi(12), 0)
         }
-        box.addView(icon(R.drawable.ic_search, pal.label2, dpi(16)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(6) })
+        box.addView(icon(R.drawable.ic_search, pal.label2, dpi(16)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(8) })
         val e = EditText(this).apply {
             background = null; setSingleLine(); textSize = 16f; setTextColor(pal.label); setHintTextColor(pal.label2)
             hint = hintText; setPadding(0, 0, 0, 0)
@@ -2395,11 +2395,12 @@ open class MainActivity : Activity() {
         val l = FrameLayout(this)
         l.setOnClickListener { dismissMenu() }
         val card = GlassView(this).apply {
-            cornerRadius = dp(24); tint = pal.menuGlass; dark = pal.dark; backdrop = content
+            cornerRadius = dp(28); tint = pal.menuGlass; dark = pal.dark; backdrop = content
             elevation = dp(28); refraction = dp(7f); isClickable = true
         }
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dpi(6), 0, dpi(6)) }
         var needGap = false
+        val indent = sections.flatten().any { it.icon != 0 }
         if (header != null) {
             list.addView(TextView(this).apply {
                 text = header; sp(13f); setTextColor(pal.label2); maxLines = 3; ellipsize = TextUtils.TruncateAt.MIDDLE
@@ -2414,16 +2415,13 @@ open class MainActivity : Activity() {
         }
         sections.filter { it.isNotEmpty() }.forEach { sec ->
             if (needGap) list.addView(sectionGap())
-            sec.forEachIndexed { i, item ->
-                if (i > 0) list.addView(separator(0))
-                list.addView(menuRow(item), llp(MATCH, dpi(46)))
-            }
+            sec.forEach { item -> list.addView(menuRow(item, indent), llp(MATCH, dpi(48))) }
             needGap = true
         }
         val sv = ScrollView(this).apply { isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER }
         sv.addView(list, flp(MATCH, WRAP))
 
-        val width = dpi(254)
+        val width = dpi(262)
         list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         val sw = root.width; val sh = root.height
         val maxH = max(dpi(200), sh - insetTop - navBottom - dpi(110))
@@ -2468,18 +2466,24 @@ open class MainActivity : Activity() {
         return l
     }
 
-    private fun sectionGap() = View(this).apply { setBackgroundColor(pal.sectionGap); layoutParams = llp(MATCH, dpi(8)) }
+    /** iOS 26 메뉴의 섹션 구분: 굵은 회색 띠 대신 위아래 여백이 있는 얇은 선 */
+    private fun sectionGap() = View(this).apply {
+        setBackgroundColor(pal.sep)
+        layoutParams = llp(MATCH, max(1, dpi(0.5f))).apply { topMargin = dpi(6); bottomMargin = dpi(6); leftMargin = dpi(20); rightMargin = dpi(20) }
+    }
 
-    private fun menuRow(item: MItem): View {
+    /** iOS 26 메뉴 줄: 아이콘이 글자 앞(왼쪽)에, 누르면 둥근 하이라이트 */
+    private fun menuRow(item: MItem, indent: Boolean = true): View {
         val color = if (item.destructive) pal.red else pal.label
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpi(18), 0, dpi(16), 0)
-            background = ripple(pal.ripple, ColorDrawable(Color.WHITE))
+            setPadding(dpi(20), 0, dpi(18), 0)
+            background = ripple(pal.ripple, android.graphics.drawable.InsetDrawable(roundRect(Color.WHITE, dp(14)), dpi(6), 0, dpi(6), 0))
             isEnabled = item.enabled
             alpha = if (item.enabled) 1f else 0.35f
+            if (item.icon != 0) addView(icon(item.icon, color, dpi(20)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(14) })
+            else if (indent) addView(View(context), llp(dpi(34), 1))
             addView(TextView(context).apply { text = item.label; sp(16f); setTextColor(color); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, llp(0, WRAP, 1f))
-            if (item.icon != 0) addView(icon(item.icon, color, dpi(20)))
             setOnClickListener { haptic(); dismissMenu(); item.action() }
         }
     }
@@ -2822,50 +2826,52 @@ open class MainActivity : Activity() {
 
     // ════════════════════════════════ iOS 알림 ════════════════════════════════
 
+    /** 한글 단어 중간에서 줄이 끊기지 않도록 글자 사이에 단어 결합 문자(U+2060)를 넣어 띄어쓰기에서만 줄바꿈 (iOS 와 동일) */
+    private fun keepWords(text: String) = text.replace(Regex("(?<=[가-힣])(?=[가-힣?.!,])"), "\u2060")
+
     internal fun showAlert(title: String?, message: String?, buttons: List<ABtn>,
                            fields: List<Triple<String, String, Boolean>> = emptyList(), onCancel: (() -> Unit)? = null) {
         if (alertLayer != null) dismissAlert(false)
         val l = FrameLayout(this).apply { setBackgroundColor(0x40000000); isClickable = true }
         val card = GlassView(this).apply {
-            cornerRadius = dp(16); tint = pal.menuGlass; dark = pal.dark; backdrop = content; elevation = dp(30); isClickable = true
+            cornerRadius = dp(34); tint = pal.menuGlass; dark = pal.dark; backdrop = content; elevation = dp(30); isClickable = true
         }
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(16), dpi(19), dpi(16), dpi(if (fields.isEmpty()) 19 else 14)) }
-        if (!title.isNullOrBlank()) head.addView(TextView(this).apply { text = title; sp(17f, bold = true); setTextColor(pal.label); gravity = Gravity.CENTER })
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(22), dpi(22), dpi(22), dpi(18)) }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dpi(18)) }
+        if (!title.isNullOrBlank()) head.addView(TextView(this).apply { text = title; sp(17f, bold = true); setTextColor(pal.label) })
         if (!message.isNullOrBlank()) head.addView(TextView(this).apply {
-            text = message; sp(13f); setTextColor(pal.label); gravity = Gravity.CENTER; setPadding(0, dpi(3), 0, 0); setLineSpacing(0f, 1.1f)
+            text = keepWords(message); sp(15f); setTextColor(pal.label); setPadding(0, dpi(6), 0, 0); setLineSpacing(0f, 1.12f)
             maxLines = 12; ellipsize = TextUtils.TruncateAt.END
         })
         val edits = fields.map { (hintText, initial, password) ->
             EditText(this).apply {
                 hint = hintText; setText(initial); setSingleLine(); textSize = 14f
                 setTextColor(pal.label); setHintTextColor(pal.label3)
-                background = GradientDrawable().apply { setColor(pal.cell); cornerRadius = dp(7); setStroke(max(1, dpi(0.6f)), pal.sep) }
-                setPadding(dpi(8), 0, dpi(8), 0)
+                background = roundRect(pal.fill, dp(20))
+                setPadding(dpi(16), 0, dpi(16), 0)
                 imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT
-            }.also { head.addView(it, llp(MATCH, dpi(34)).apply { topMargin = dpi(10) }) }
+            }.also { head.addView(it, llp(MATCH, dpi(40)).apply { topMargin = dpi(12) }) }
+        }
+        // iOS 26 알림 버튼: 캡슐. 선호(굵게) 버튼은 파란 채움 + 흰 글자, 나머지는 회색 채움
+        fun btnView(b: ABtn) = TextView(this).apply {
+            text = b.label; sp(17f, medium = true); gravity = Gravity.CENTER; maxLines = 1
+            setTextColor(when (b.style) { 1 -> Color.WHITE; 2 -> pal.red; else -> pal.label })
+            background = ripple(pal.ripple, roundRect(Color.WHITE, dp(24)), roundRect(if (b.style == 1) pal.blue else pal.fill, dp(24)))
+            setOnClickListener { haptic(); dismissAlert(true); b.action(edits.map { it.text.toString() }) }
+            pressable(0.96f)
         }
         box.addView(head)
-        fun btnView(b: ABtn) = TextView(this).apply {
-            text = b.label; sp(17f, bold = b.style == 1); gravity = Gravity.CENTER; maxLines = 1
-            setTextColor(if (b.style == 2) pal.red else pal.blue)
-            background = ripple(pal.ripple, ColorDrawable(Color.WHITE))
-            setOnClickListener { haptic(); dismissAlert(true); b.action(edits.map { it.text.toString() }) }
-        }
-        box.addView(View(this).apply { setBackgroundColor(pal.sep) }, llp(MATCH, max(1, dpi(0.5f))))
         if (buttons.size == 2) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            row.addView(btnView(buttons[0]), llp(0, dpi(44), 1f))
-            row.addView(View(this).apply { setBackgroundColor(pal.sep) }, llp(max(1, dpi(0.5f)), MATCH))
-            row.addView(btnView(buttons[1]), llp(0, dpi(44), 1f))
+            row.addView(btnView(buttons[0]), llp(0, dpi(48), 1f).apply { marginEnd = dpi(5) })
+            row.addView(btnView(buttons[1]), llp(0, dpi(48), 1f).apply { marginStart = dpi(5) })
             box.addView(row)
         } else buttons.forEachIndexed { i, b ->
-            if (i > 0) box.addView(View(this).apply { setBackgroundColor(pal.sep) }, llp(MATCH, max(1, dpi(0.5f))))
-            box.addView(btnView(b), llp(MATCH, dpi(44)))
+            box.addView(btnView(b), llp(MATCH, dpi(48)).apply { if (i > 0) topMargin = dpi(8) })
         }
         card.addView(box, flp(MATCH, WRAP))
-        l.addView(card, flp(dpi(270), WRAP, Gravity.CENTER))
+        l.addView(card, flp(dpi(300), WRAP, Gravity.CENTER))
         root.addView(l, flp(MATCH, MATCH))
         alertLayer = l
         alertCard = card
@@ -2901,7 +2907,7 @@ open class MainActivity : Activity() {
         val l = FrameLayout(this)
         val dim = View(this).apply { setBackgroundColor(0x66000000); alpha = 0f; setOnClickListener { dismissSheet() } }
         l.addView(dim, flp(MATCH, MATCH))
-        val r = dp(14)
+        val r = dp(30)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply { setColor(pal.grouped); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
@@ -2914,12 +2920,25 @@ open class MainActivity : Activity() {
         head.addView(View(this).apply { background = roundRect(pal.label3, dp(3)) }, llp(dpi(36), dpi(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dpi(6) })
         val titleBar = FrameLayout(this)
         val title = TextView(this).apply { text = titleText; sp(17f, bold = true); setTextColor(pal.label) }
-        val left = TextView(this).apply { sp(17f); setTextColor(pal.blue); setPadding(dpi(16), 0, dpi(16), 0); gravity = Gravity.CENTER; visibility = View.GONE }
-        val done = TextView(this).apply { text = "완료"; sp(17f, bold = true); setTextColor(pal.blue); setPadding(dpi(16), 0, dpi(16), 0); gravity = Gravity.CENTER; setOnClickListener { dismissSheet() } }
+        // iOS 26 시트 툴바: 왼쪽 동작은 유리 캡슐 버튼, 오른쪽 '완료'는 파란 ✓ 원형 버튼
+        val left = TextView(this).apply {
+            sp(16f, medium = true); setTextColor(pal.label); setPadding(dpi(16), 0, dpi(16), 0); gravity = Gravity.CENTER; visibility = View.GONE
+            background = ripple(pal.ripple, roundRect(Color.WHITE, dp(22)), roundRect(pal.fill, dp(22)))
+            pressable(0.94f)
+        }
+        val done = FrameLayout(this).apply {
+            background = ripple(0x33FFFFFF, oval(Color.WHITE), oval(pal.blue))
+            contentDescription = "완료"
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_check); imageTintList = ColorStateList.valueOf(Color.WHITE); scaleType = ImageView.ScaleType.FIT_CENTER
+            }, flp(dpi(18), dpi(18), Gravity.CENTER))
+            setOnClickListener { dismissSheet() }
+            pressable(0.9f)
+        }
         titleBar.addView(title, flp(WRAP, WRAP, Gravity.CENTER))
-        titleBar.addView(left, flp(WRAP, MATCH, Gravity.START))
-        titleBar.addView(done, flp(WRAP, MATCH, Gravity.END))
-        head.addView(titleBar, llp(MATCH, dpi(46)))
+        titleBar.addView(left, flp(WRAP, dpi(44), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dpi(16) })
+        titleBar.addView(done, flp(dpi(44), dpi(44), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dpi(16) })
+        head.addView(titleBar, llp(MATCH, dpi(58)))
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dpi(8), 0, navBottom + dpi(24)) }
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(body, flp(MATCH, WRAP)) }
         panel.addView(head, llp(MATCH, WRAP))
@@ -2959,7 +2978,7 @@ open class MainActivity : Activity() {
 
     private fun groupBox(rows: List<View>) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = roundRect(pal.cell, dp(12))
+        background = roundRect(pal.cell, dp(24))
         outlineProvider = ViewOutlineProvider.BACKGROUND
         clipToOutline = true
         rows.forEach { addView(it) }
@@ -2976,8 +2995,8 @@ open class MainActivity : Activity() {
 
     /** iOS 세그먼트 컨트롤: 선택 표시가 스프링으로 미끄러짐 */
     private fun segmented(labels: List<String>, initial: Int, onChange: (Int) -> Unit): FrameLayout {
-        val box = FrameLayout(this).apply { background = roundRect(pal.fill, dp(9)); setPadding(dpi(2), dpi(2), dpi(2), dpi(2)) }
-        val ind = View(this).apply { background = roundRect(pal.segSelected, dp(7)); elevation = dp(2) }
+        val box = FrameLayout(this).apply { background = roundRect(pal.fill, dp(22)); setPadding(dpi(3), dpi(3), dpi(3), dpi(3)) }
+        val ind = View(this).apply { background = roundRect(pal.segSelected, dp(20)); elevation = dp(2) }
         box.addView(ind, flp(0, MATCH))
         // 라벨이 선택 표시(그림자) 위에 오도록 더 높은 z
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; elevation = dp(3) }
@@ -2996,7 +3015,7 @@ open class MainActivity : Activity() {
         box.addView(row, flp(MATCH, MATCH))
         box.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or_, _ ->
             if (r - l == or_ - ol) return@addOnLayoutChangeListener
-            val segW = (r - l - dpi(4)) / labels.size
+            val segW = (r - l - dpi(6)) / labels.size
             ind.layoutParams = flp(segW, MATCH)
             ind.translationX = sel * segW.toFloat()
         }
@@ -3196,7 +3215,7 @@ open class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dpi(16), 0, dpi(14), 0)
-            minimumHeight = dpi(46)
+            minimumHeight = dpi(52)
             if (onClick != null) { background = ripple(pal.ripple, ColorDrawable(Color.WHITE)); setOnClickListener { v -> onClick(v) } }
             addView(TextView(context).apply { text = label; sp(16f); setTextColor(color); maxLines = 2 }, llp(0, WRAP, 1f))
             if (value != null) addView(TextView(context).apply { text = value; sp(16f); setTextColor(pal.label2); maxLines = 1; setPadding(dpi(8), 0, dpi(4), 0) })
@@ -3411,7 +3430,7 @@ open class MainActivity : Activity() {
     @SuppressLint("ClickableViewAccessibility")
     private fun toolListBox(list: MutableList<String>, onChange: (List<String>) -> Unit): View {
         val rowH = dpi(48)
-        val box = FrameLayout(this).apply { background = roundRect(pal.cell, dp(12)); clipChildren = false; clipToPadding = false }
+        val box = FrameLayout(this).apply { background = roundRect(pal.cell, dp(24)); clipChildren = false; clipToPadding = false }
         val rows = ArrayList<View>()
         list.forEachIndexed { i, id ->
             val tl = toolOf(id)

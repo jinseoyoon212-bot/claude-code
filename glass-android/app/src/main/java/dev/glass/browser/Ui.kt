@@ -56,7 +56,7 @@ class Palette(val dark: Boolean, blur: Boolean) {
     val glassLight = (if (blur) 0x70F7F7F7 else 0xF0F9F9F9).toInt()
     val glassDark = (if (blur) 0x66222224 else 0xF0252527).toInt()
     val glass = if (dark) glassDark else glassLight
-    val menuGlass = if (blur) c(0xD1F6F6F6, 0xC72C2C2E) else c(0xFAF6F6F6, 0xFA2C2C2E)
+    val menuGlass = if (blur) c(0xBFF7F7F7, 0xB82C2C2E) else c(0xFAF6F6F6, 0xFA2C2C2E)
 }
 
 fun Context.dp(v: Number) = v.toFloat() * resources.displayMetrics.density
@@ -343,19 +343,22 @@ class IosSwitch(context: Context, initial: Boolean, private val onChange: (Boole
         if (notify) onChange(v)
     }
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((51 * d).toInt(), (31 * d).toInt())
+    /** iOS 26 스위치: 더 넓은 트랙과 가로로 긴 알약 모양 손잡이 */
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((63 * d).toInt(), (28 * d).toInt())
 
     override fun onDraw(c: android.graphics.Canvas) {
         val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
         val p = pos.coerceIn(0f, 1f)
         paint.color = android.animation.ArgbEvaluator().evaluate(p, offColor, onColor) as Int
         c.drawRoundRect(0f, 0f, w, h, r, r, paint)
-        val kr = r - 2 * d
-        val cx = r + (w - 2 * r) * pos
-        paint.color = 0x22000000
-        c.drawCircle(cx, r + d, kr, paint)
+        val inset = 2 * d
+        val kh = h - inset * 2
+        val kw = 37 * d
+        val left = inset + (w - kw - inset * 2) * pos
+        paint.color = 0x1F000000
+        c.drawRoundRect(left, inset + 0.8f * d, left + kw, inset + kh + 0.8f * d, kh / 2, kh / 2, paint)
         paint.color = Color.WHITE
-        c.drawCircle(cx, r, kr, paint)
+        c.drawRoundRect(left, inset, left + kw, inset + kh, kh / 2, kh / 2, paint)
     }
 }
 
