@@ -333,7 +333,7 @@ class IosSwitch(context: Context, initial: Boolean, private val onChange: (Boole
         if (v == checked) return
         checked = v
         android.animation.ValueAnimator.ofFloat(pos, if (v) 1f else 0f).apply {
-            duration = 380; interpolator = Spring(0.75f, 14f)
+            duration = SPRING_SNAPPY.duration; interpolator = SPRING_SNAPPY
             addUpdateListener { pos = it.animatedValue as Float; invalidate() }
         }.start()
         performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)

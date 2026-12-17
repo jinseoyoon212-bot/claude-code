@@ -137,7 +137,7 @@ class GlassView(context: Context) : FrameLayout(context) {
                     animateSpec(1f)
                     if (liquidPress > 0f && isEnabled) {
                         pivotX = width / 2f; pivotY = height / 2f
-                        anim(260, Spring(0.7f, 16f)).scaleX(1f + liquidPress).scaleY(1f + liquidPress).translationX(0f).start()
+                        spring(SPRING_SNAPPY).scaleX(1f + liquidPress).scaleY(1f + liquidPress).translationX(0f).start()
                     }
                 } else {
                     invalidate()
@@ -154,7 +154,7 @@ class GlassView(context: Context) : FrameLayout(context) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 animateSpec(0f)
-                if (liquidPress > 0f) anim(620, Spring(0.42f, 13f)).scaleX(1f).scaleY(1f).translationX(0f).start()
+                if (liquidPress > 0f) spring(SPRING_BOUNCY).scaleX(1f).scaleY(1f).translationX(0f).start()
             }
         }
         return super.dispatchTouchEvent(ev)

@@ -2,6 +2,7 @@ package dev.glass.browser
 
 import android.Manifest
 import android.animation.Animator
+import android.animation.ArgbEvaluator
 import android.animation.AnimatorListenerAdapter
 import android.animation.LayoutTransition
 import android.animation.ObjectAnimator
@@ -47,6 +48,7 @@ import android.text.TextWatcher
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.util.Rational
+import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -55,6 +57,7 @@ import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.VelocityTracker
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowInsets
@@ -528,7 +531,7 @@ open class MainActivity : Activity() {
         if (show) {
             toolHolder.visibility = View.VISIBLE
             if (toolHolder.alpha >= 1f) { toolHolder.alpha = 0f; toolHolder.translationY = dp(40) }
-            toolHolder.anim(520, Spring(0.8f)).alpha(1f).translationY(0f).start()
+            toolHolder.spring(SPRING_SNAPPY).alpha(1f).translationY(0f).start()
         } else {
             toolHolder.anim(200).alpha(0f).translationY(dp(40)).withEndAction { if (!toolShown) toolHolder.visibility = View.INVISIBLE }.start()
         }
@@ -724,7 +727,8 @@ open class MainActivity : Activity() {
                 return false
             }
         })
-        normalBox.setOnTouchListener { _, e -> gd.onTouchEvent(e); true }
+        normalBoxGesture = gd
+        normalBox.setOnTouchListener { _, e -> if (!tabDrag(e)) gd.onTouchEvent(e); true }
 
         editBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -788,7 +792,7 @@ open class MainActivity : Activity() {
         // ─── 스크롤 시 축소된 주소 알약 ───
         miniBar = glassButton(dp(17), grow = 0.08f) { setMinimized(false) }.apply { visibility = View.GONE; elevation = dp(6) }
         miniText = TextView(this).apply { sp(13f, medium = true); setTextColor(pal.label); maxLines = 1; gravity = Gravity.CENTER; setPadding(dpi(18), 0, dpi(18), 0) }
-        miniBar.addView(miniText, flp(WRAP, MATCH))
+        miniBar.addView(miniText, flp(WRAP, MATCH, Gravity.CENTER))
         barHolder.addView(miniBar, flp(WRAP, dpi(34), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
 
         // ─── 페이지에서 찾기 (키보드 바로 위) ───
@@ -1101,7 +1105,7 @@ open class MainActivity : Activity() {
         val w = pages.width.toFloat()
         if (dir != 0 && prev != null && w > 0 && !t.showStart && !prev.showStart) {
             wv.translationX = dir * w
-            wv.anim(480, Spring(0.9f, 12f)).translationX(0f).start()
+            wv.spring(SPRING_SMOOTH).translationX(0f).start()
             prev.webView.anim(420).translationX(-dir * w * 0.3f).withEndAction {
                 if (active !== prev) prev.webView.visibility = View.GONE
                 prev.webView.translationX = 0f
@@ -1142,6 +1146,86 @@ open class MainActivity : Activity() {
         newTab(s.url)
     }
 
+    // ── 주소창을 좌우로 끌어 탭 전환: 페이지가 손가락을 그대로 따라온다 ──
+    private var normalBoxGesture: GestureDetector? = null
+    private var dragX = 0f
+    private var dragY = 0f
+    private var dragging = false
+    private var dragNext: Tab? = null
+    private var dragDir = 0
+    private var velocity: VelocityTracker? = null
+
+    /** true 를 돌려주면 이 터치는 탭 끌기가 처리함 (제스처 감지기로 보내지 않음) */
+    private fun tabDrag(e: MotionEvent): Boolean {
+        val cur = active ?: return false
+        val w = pages.width.toFloat()
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dragX = e.rawX; dragY = e.rawY; dragging = false; dragNext = null; dragDir = 0
+                velocity?.recycle(); velocity = VelocityTracker.obtain().also { it.addMovement(e) }
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                velocity?.addMovement(e)
+                val dx = e.rawX - dragX
+                val dy = e.rawY - dragY
+                if (!dragging) {
+                    if (abs(dx) < dp(10) || abs(dx) < abs(dy) * 1.3f || w <= 0f) return false
+                    val dir = if (dx < 0) 1 else -1
+                    val list = groupTabs()
+                    val next = list.getOrNull(list.indexOf(cur) + dir)
+                    // 양쪽 모두 웹페이지일 때만 손가락 추적 (시작 페이지·새 탭은 기존 플릭 동작)
+                    if (next == null || next.showStart || cur.showStart || cur.reader) return false
+                    dragging = true; dragNext = next; dragDir = dir
+                    if (!next.loaded && next.url.isNotEmpty()) { applySiteSettings(next, next.url); next.webView.loadUrl(next.url); next.loaded = true }
+                    next.webView.visibility = View.VISIBLE
+                    next.webView.bringToFront()
+                    // 제스처 감지기의 길게 누르기/탭 취소
+                    val c = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                    normalBoxGesture?.onTouchEvent(c); c.recycle()
+                    haptic()
+                }
+                val next = dragNext ?: return true
+                val d = if ((dragDir > 0 && dx > 0) || (dragDir < 0 && dx < 0)) dx * 0.2f else dx
+                cur.webView.translationX = d * 0.3f   // Safari: 현재 페이지는 덜 움직이고
+                next.webView.translationX = d + dragDir * w   // 다음 페이지가 덮으며 들어옴
+                normalBox.translationX = d * 0.35f
+                normalBox.alpha = 1f - (abs(d) / w).coerceIn(0f, 0.6f)
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!dragging) { velocity?.recycle(); velocity = null; return false }
+                dragging = false
+                val next = dragNext!!
+                val dx = e.rawX - dragX
+                val vx = velocity?.let { it.computeCurrentVelocity(1000); it.xVelocity } ?: 0f
+                velocity?.recycle(); velocity = null
+                val commit = e.actionMasked == MotionEvent.ACTION_UP &&
+                    (abs(dx) > w * 0.33f || abs(vx) > dp(600)) && (dx < 0) == (dragDir > 0) && (vx == 0f || (vx < 0) == (dragDir > 0))
+                if (commit) {
+                    cur.webView.spring(SPRING_SMOOTH).translationX(-dragDir * w * 0.3f).start()
+                    normalBox.anim(120).alpha(0f).translationX(-dragDir * dp(40)).withEndAction {
+                        normalBox.translationX = dragDir * dp(40)
+                        normalBox.spring(SPRING_SNAPPY).alpha(1f).translationX(0f).start()
+                    }.start()
+                    next.webView.spring(SPRING_SMOOTH).translationX(0f).withEndAction {
+                        cur.webView.translationX = 0f
+                        activate(next)
+                    }.start()
+                } else {
+                    cur.webView.spring(SPRING_SNAPPY).translationX(0f).start()
+                    normalBox.spring(SPRING_SNAPPY).translationX(0f).alpha(1f).start()
+                    next.webView.spring(SPRING_SNAPPY).translationX(dragDir * w).withEndAction {
+                        if (active !== next) { next.webView.visibility = View.GONE; next.webView.translationX = 0f }
+                        cur.webView.bringToFront()
+                    }.start()
+                }
+                return true
+            }
+        }
+        return dragging
+    }
+
     private fun swipeTab(dir: Int) {
         val list = groupTabs()
         val j = list.indexOf(active) + dir
@@ -1149,7 +1233,7 @@ open class MainActivity : Activity() {
         when {
             j in list.indices -> activate(list[j], dir)
             dir > 0 -> { val t = newTab(activate = false); activate(t, dir) }   // 마지막 탭에서 왼쪽 → 새 탭
-            else -> fullRow.anim(120).translationX(dp(16)).withEndAction { fullRow.anim(520, Spring(0.4f)).translationX(0f).start() }.start()
+            else -> fullRow.anim(120).translationX(dp(16)).withEndAction { fullRow.spring(SPRING_BOUNCY).translationX(0f).start() }.start()
         }
     }
 
@@ -1471,7 +1555,7 @@ open class MainActivity : Activity() {
             pullArmed = armed
             if (armed) haptic()
             ptrIcon.imageTintList = ColorStateList.valueOf(if (armed) pal.blue else pal.label)
-            ptr.anim(260, Spring(0.5f)).scaleX(if (armed) 1.12f else 1f).scaleY(if (armed) 1.12f else 1f).start()
+            ptr.spring(SPRING_BOUNCY).scaleX(if (armed) 1.12f else 1f).scaleY(if (armed) 1.12f else 1f).start()
         }
     }
 
@@ -1484,7 +1568,7 @@ open class MainActivity : Activity() {
         val t = active ?: return resetPull()
         refreshing = true
         pullArmed = false
-        ptr.anim(360, Spring(0.7f)).translationY(dp(6)).alpha(1f).scaleX(1f).scaleY(1f).start()
+        ptr.spring(SPRING_SNAPPY).translationY(dp(6)).alpha(1f).scaleX(1f).scaleY(1f).start()
         spin?.cancel()
         spin = ObjectAnimator.ofFloat(ptrIcon, View.ROTATION, ptrIcon.rotation, ptrIcon.rotation + 360f).apply {
             duration = 700; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator(); start()
@@ -1667,25 +1751,84 @@ open class MainActivity : Activity() {
         }
     }
 
+    private var morph: ValueAnimator? = null
+
+    /**
+     * Safari 처럼 주소창 알약이 그대로 줄어들어 작은 도메인 알약이 된다 (크로스페이드가 아니라 모양 변형).
+     * 0 = 펼친 주소창 크기/위치, 1 = 축소 알약. 옆 버튼은 가운데로 모이며 사라진다.
+     */
+    private fun morphBar(collapse: Boolean) {
+        morph?.cancel()
+        val barW = barHolder.width
+        if (barW == 0 || capsule.width == 0) {
+            fullRow.alpha = if (collapse) 0f else 1f
+            fullRow.visibility = if (collapse) View.INVISIBLE else View.VISIBLE
+            miniBar.visibility = if (collapse) View.VISIBLE else View.GONE
+            return
+        }
+        val capW = capsule.width.toFloat()
+        val capH = capsule.height.toFloat()
+        val capCx = fullRow.left + capsule.left + capW / 2f - barW / 2f
+        miniText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        miniText.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val miniW = min(miniText.measuredWidth.toFloat(), barW * 0.7f)
+        val miniH = dp(34)
+        val lp = miniBar.layoutParams as FrameLayout.LayoutParams
+        miniBar.visibility = View.VISIBLE
+        fullRow.visibility = View.VISIBLE
+        miniBar.scaleX = 1f; miniBar.scaleY = 1f; miniBar.translationY = 0f
+        // 옆 버튼: 알약 쪽으로 모이며 작아짐
+        for (i in 0 until fullRow.childCount) {
+            val c = fullRow.getChildAt(i)
+            if (c === capsule || c.visibility != View.VISIBLE) continue
+            val toward = (capCx + barW / 2f) - (c.left + c.width / 2f)
+            if (collapse) c.spring(SPRING_SNAPPY).alpha(0f).scaleX(0.4f).scaleY(0.4f).translationX(toward * 0.35f).start()
+            else c.spring(SPRING_SNAPPY).alpha(1f).scaleX(1f).scaleY(1f).translationX(0f).start()
+        }
+        fun apply(p: Float) {
+            val q = p.coerceIn(0f, 1.05f)
+            val w = capW + (miniW - capW) * q
+            val h = capH + (miniH - capH) * q
+            lp.width = w.toInt().coerceAtLeast(1); lp.height = h.toInt().coerceAtLeast(1)
+            miniBar.layoutParams = lp
+            miniBar.cornerRadius = h / 2f
+            miniBar.translationX = capCx * (1f - q)
+            miniText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f + (13f - 16f) * q.coerceIn(0f, 1f))
+            // 처음 30% 동안 주소창 → 알약 교차 (같은 모양이라 이음새가 보이지 않음)
+            val x = (p / 0.3f).coerceIn(0f, 1f)
+            capsule.alpha = 1f - x
+            miniBar.alpha = x
+        }
+        val from = if (collapse) 0f else 1f
+        apply(from)
+        morph = ValueAnimator.ofFloat(from, 1f - from).apply {
+            duration = SPRING_SNAPPY.duration
+            interpolator = SPRING_SNAPPY
+            addUpdateListener { apply(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (cancelled) return
+                    lp.width = FrameLayout.LayoutParams.WRAP_CONTENT; lp.height = miniH.toInt()
+                    miniBar.layoutParams = lp
+                    miniBar.cornerRadius = miniH / 2f
+                    miniBar.translationX = 0f
+                    if (collapse) { fullRow.visibility = View.INVISIBLE; capsule.alpha = 1f }
+                    else { miniBar.visibility = View.GONE; capsule.alpha = 1f }
+                }
+            })
+            start()
+        }
+    }
+
     private fun setMinimized(m: Boolean) {
         if (minimized == m) return
         if (m && (editing || finding || menuLayer != null || sheetLayer != null || overviewOpen)) return
         minimized = m
         updateToolRow()
-        if (toolShift > 0) barHolder.anim(420, if (m) SMOOTH else Spring(0.8f)).translationY(barTy()).start()
-        val dir = if (topBar) -1f else 1f
-        if (m) {
-            fullRow.anim(240).alpha(0f).scaleX(0.82f).scaleY(0.82f).translationY(dp(10) * dir).withEndAction {
-                if (minimized) fullRow.visibility = View.INVISIBLE
-            }.start()
-            miniBar.visibility = View.VISIBLE
-            miniBar.alpha = 0f; miniBar.scaleX = 1.35f; miniBar.scaleY = 1.35f; miniBar.translationY = -dp(8) * dir
-            miniBar.anim(480, Spring(0.78f)).alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).start()
-        } else {
-            fullRow.visibility = View.VISIBLE
-            fullRow.anim(520, Spring(0.7f)).alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).start()
-            miniBar.anim(180).alpha(0f).scaleX(1.2f).scaleY(1.2f).withEndAction { if (!minimized) miniBar.visibility = View.GONE }.start()
-        }
+        if (toolShift > 0) barHolder.spring(SPRING_SNAPPY).translationY(barTy()).start()
+        morphBar(m)
     }
 
     // ════════════════════════════════ 주소 입력 ════════════════════════════════
@@ -2032,7 +2175,7 @@ open class MainActivity : Activity() {
                 row.addView(cell, llp(0, WRAP, 1f))
                 if (animate) {
                     cell.alpha = 0f; cell.scaleX = 0.86f; cell.scaleY = 0.86f
-                    cell.anim(520, Spring(0.75f)).alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(20L * n).start()
+                    cell.spring(SPRING_SNAPPY).alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(20L * n).start()
                 }
                 n++
             }
@@ -2134,7 +2277,7 @@ open class MainActivity : Activity() {
         fullRow.anim(160).alpha(0f).withEndAction { if (finding) fullRow.visibility = View.INVISIBLE }.start()
         findRow.visibility = View.VISIBLE
         findRow.alpha = 0f; findRow.translationY = dp(30) * (if (topBar) -1 else 1)
-        findRow.anim(480, Spring(0.75f)).alpha(1f).translationY(0f).start()
+        findRow.spring(SPRING_SNAPPY).alpha(1f).translationY(0f).start()
         findInput.requestFocus()
         findInput.selectAll()
         findInput.post { imm.showSoftInput(findInput, InputMethodManager.SHOW_IMPLICIT) }
@@ -2151,7 +2294,7 @@ open class MainActivity : Activity() {
         readerView.clearMatches()
         findRow.anim(180).alpha(0f).translationY(dp(20) * (if (topBar) -1 else 1)).withEndAction { if (!finding) findRow.visibility = View.GONE }.start()
         fullRow.visibility = View.VISIBLE
-        fullRow.anim(480, Spring(0.75f)).alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).start()
+        fullRow.spring(SPRING_SNAPPY).alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).start()
         applyInsets()
     }
 
@@ -2160,6 +2303,8 @@ open class MainActivity : Activity() {
     private fun showMenu(anchor: View?, sections: List<List<MItem>>, header: String? = null,
                          topRows: List<View> = emptyList(), at: PointF? = null): FrameLayout {
         dismissMenu()
+        menuCloseAnim?.end()
+        menuCloseAnim = null
         val l = FrameLayout(this)
         l.setOnClickListener { dismissMenu() }
         val card = GlassView(this).apply {
@@ -2190,14 +2335,14 @@ open class MainActivity : Activity() {
         }
         val sv = ScrollView(this).apply { isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER }
         sv.addView(list, flp(MATCH, WRAP))
-        card.addView(sv, flp(MATCH, WRAP))
 
         val width = dpi(254)
         list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         val sw = root.width; val sh = root.height
         val maxH = max(dpi(200), sh - insetTop - navBottom - dpi(110))
         var h = list.measuredHeight
-        if (h > maxH) { h = maxH; sv.layoutParams = flp(MATCH, h) }
+        if (h > maxH) h = maxH
+        card.addView(sv, flp(width, h))
         val a = when {
             at != null -> Rect(at.x.toInt(), at.y.toInt(), at.x.toInt(), at.y.toInt())
             anchor != null -> rectOf(anchor)
@@ -2209,14 +2354,30 @@ open class MainActivity : Activity() {
         val above = a.centerY() > sh / 2
         var top = if (above) a.top - h - dpi(10) else a.bottom + dpi(10)
         top = top.coerceIn(insetTop + dpi(8), max(insetTop + dpi(8), sh - h - navBottom - dpi(8)))
-        l.addView(card, flp(width, WRAP).apply { leftMargin = left; topMargin = top })
+        val clp = flp(width, h).apply { leftMargin = left; topMargin = top }
+        l.addView(card, clp)
         root.addView(l, flp(MATCH, MATCH))
         menuLayer = l
 
-        card.pivotX = (a.centerX() - left).toFloat().coerceIn(0f, width.toFloat())
-        card.pivotY = if (above) h.toFloat() else 0f
-        card.alpha = 0f; card.scaleX = 0.25f; card.scaleY = 0.25f
-        card.anim(480, Spring(0.8f, 14f)).alpha(1f).scaleX(1f).scaleY(1f).start()
+        // iOS 26: 유리 버튼이 그대로 늘어나 메뉴가 된다 (버튼 → 메뉴 모양 변형)
+        if (anchor is GlassView && at == null && anchor.isShown && anchor.width > 0) {
+            val m = MenuMorph(card, sv, a, Rect(left, top, left + width, top + h), anchor.cornerRadius, dp(24), anchor,
+                if (anchor.alpha < 0.05f) 1f else anchor.alpha)
+            menuMorph = m
+            anchor.alpha = 0f
+            m.apply(0f)
+            menuAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = SPRING_SNAPPY.duration; interpolator = SPRING_SNAPPY
+                addUpdateListener { m.apply(it.animatedValue as Float) }
+                start()
+            }
+        } else {
+            menuMorph = null
+            card.pivotX = (a.centerX() - left).toFloat().coerceIn(0f, width.toFloat())
+            card.pivotY = if (above) h.toFloat() else 0f
+            card.alpha = 0f; card.scaleX = 0.25f; card.scaleY = 0.25f
+            card.spring(SPRING_SNAPPY).alpha(1f).scaleX(1f).scaleY(1f).start()
+        }
         return l
     }
 
@@ -2236,10 +2397,54 @@ open class MainActivity : Activity() {
         }
     }
 
+    /** 버튼 사각형 src 에서 메뉴 사각형 dst 로 모양을 바꾼다. 내용은 모양이 어느 정도 커진 뒤 나타난다 */
+    private inner class MenuMorph(val card: GlassView, val body: View, val src: Rect, val dst: Rect,
+                                  val r0: Float, val r1: Float, val anchor: View, val anchorAlpha: Float) {
+        fun apply(p: Float) {
+            val lp = card.layoutParams as FrameLayout.LayoutParams
+            fun lerp(a: Int, b: Int) = (a + (b - a) * p).toInt()
+            lp.leftMargin = lerp(src.left, dst.left)
+            lp.topMargin = lerp(src.top, dst.top)
+            lp.width = lerp(src.width(), dst.width()).coerceAtLeast(1)
+            lp.height = lerp(src.height(), dst.height()).coerceAtLeast(1)
+            card.layoutParams = lp
+            card.cornerRadius = (r0 + (r1 - r0) * p.coerceIn(0f, 1f)).coerceAtMost(min(lp.width, lp.height) / 2f)
+            body.alpha = ((p - 0.25f) / 0.45f).coerceIn(0f, 1f)
+            // 내용은 모양에 맞춰 살짝 작게 시작
+            val sc = 0.85f + 0.15f * p.coerceIn(0f, 1f)
+            body.pivotX = (src.centerX() - dst.left).toFloat(); body.pivotY = (src.centerY() - dst.top).toFloat()
+            body.scaleX = sc; body.scaleY = sc
+            body.translationX = (lp.leftMargin - dst.left).toFloat() * -1f
+            body.translationY = (lp.topMargin - dst.top).toFloat() * -1f
+        }
+    }
+    private var menuMorph: MenuMorph? = null
+    private var menuAnim: ValueAnimator? = null
+    private var menuCloseAnim: ValueAnimator? = null
+
     private fun dismissMenu() {
         val l = menuLayer ?: return
         menuLayer = null
         l.isClickable = false
+        val m = menuMorph
+        menuMorph = null
+        menuAnim?.cancel()
+        if (m != null && m.anchor.isAttachedToWindow) {
+            // 메뉴가 다시 버튼으로 줄어들어 돌아감
+            val start = (m.card.layoutParams.width - m.src.width()).toFloat() / max(1, m.dst.width() - m.src.width())
+            menuCloseAnim = ValueAnimator.ofFloat(start.coerceIn(0f, 1f), 0f).apply {
+                duration = SPRING_SMOOTH.duration * 3 / 4; interpolator = SPRING_SMOOTH
+                addUpdateListener { m.apply(it.animatedValue as Float) }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        m.anchor.alpha = m.anchorAlpha
+                        root.removeView(l)
+                    }
+                })
+                start()
+            }
+            return
+        }
         l.getChildAt(0)?.anim(160)?.scaleX(0.9f)?.scaleY(0.9f)?.start()
         l.anim(160).alpha(0f).withEndAction { root.removeView(l) }.start()
     }
@@ -2252,7 +2457,43 @@ open class MainActivity : Activity() {
         val panel = l.getChildAt(1)
         imm.hideSoftInputFromWindow(l.windowToken, 0)
         dim.anim(250).alpha(0f).start()
-        panel.anim(300).translationY(panel.height.toFloat()).withEndAction { root.removeView(l) }.start()
+        animatePushBack(0f)
+        panel.spring(SPRING_SMOOTH).translationY(panel.height.toFloat()).withEndAction { root.removeView(l) }.start()
+    }
+
+    // ── 시트가 열리면 뒤의 브라우저 전체가 둥근 카드로 살짝 물러난다 (iOS 페이지 시트) ──
+    private var pushAmount = 0f
+    private var pushAnim: ValueAnimator? = null
+    private val pushOutline = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            outline.setRoundRect(0, 0, view.width, view.height, dp(12) * pushAmount + dp(0.01f))
+        }
+    }
+
+    /** f: 0 = 원래 크기, 1 = 완전히 물러난 상태 */
+    private fun setPushBack(f: Float) {
+        pushAmount = f
+        val sc = 1f - 0.075f * f
+        val cx = root.width / 2f
+        val cy = root.height / 2f + insetTop * 0.5f
+        for (v in listOf<View>(content, barHolder, toolHolder)) {
+            v.pivotX = cx - v.left; v.pivotY = cy - v.top
+            v.scaleX = sc; v.scaleY = sc
+        }
+        // 물러난 카드 뒤는 검은 배경 (iOS 와 동일)
+        root.setBackgroundColor(ArgbEvaluator().evaluate(f.coerceIn(0f, 1f), pal.grouped, Color.BLACK) as Int)
+        content.outlineProvider = pushOutline
+        content.clipToOutline = f > 0.001f
+        content.invalidateOutline()
+    }
+
+    private fun animatePushBack(to: Float) {
+        pushAnim?.cancel()
+        pushAnim = ValueAnimator.ofFloat(pushAmount, to).apply {
+            duration = SPRING_SMOOTH.duration; interpolator = SPRING_SMOOTH
+            addUpdateListener { setPushBack(it.animatedValue as Float) }
+            start()
+        }
     }
 
     private fun item(label: String, icon: Int, enabled: Boolean = true, destructive: Boolean = false, action: () -> Unit) =
@@ -2478,7 +2719,7 @@ open class MainActivity : Activity() {
         l.addView(card, flp(root.width - dpi(32), h).apply { leftMargin = dpi(16); topMargin = top })
         card.pivotY = h.toFloat()
         card.alpha = 0f; card.scaleX = 0.8f; card.scaleY = 0.8f
-        card.anim(480, Spring(0.8f, 14f)).alpha(1f).scaleX(1f).scaleY(1f).start()
+        card.spring(SPRING_SNAPPY).alpha(1f).scaleX(1f).scaleY(1f).start()
         l.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {}
             override fun onViewDetachedFromWindow(v: View) { pw.destroy() }
@@ -2545,7 +2786,7 @@ open class MainActivity : Activity() {
         l.alpha = 0f
         l.anim(180).alpha(1f).start()
         card.scaleX = 1.18f; card.scaleY = 1.18f
-        card.anim(420, Spring(0.82f, 15f)).scaleX(1f).scaleY(1f).start()
+        card.spring(SPRING_SNAPPY).scaleX(1f).scaleY(1f).start()
         edits.firstOrNull()?.let { e -> e.requestFocus(); e.selectAll(); e.post { imm.showSoftInput(e, InputMethodManager.SHOW_IMPLICIT) } }
         applyImeOffset()
     }
@@ -2606,15 +2847,21 @@ open class MainActivity : Activity() {
         titleBar.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> downY = e.rawY
-                MotionEvent.ACTION_MOVE -> panel.translationY = max(0f, e.rawY - downY)
+                MotionEvent.ACTION_MOVE -> {
+                    panel.translationY = max(0f, e.rawY - downY)
+                    // 끌어내리는 만큼 뒤 화면이 다시 앞으로 나옴
+                    pushAnim?.cancel()
+                    setPushBack(1f - (panel.translationY / panelH).coerceIn(0f, 1f))
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
                     if (panel.translationY > dp(110)) dismissSheet()
-                    else panel.anim(420, Spring(0.8f)).translationY(0f).start()
+                    else { panel.spring(SPRING_SNAPPY).translationY(0f).start(); animatePushBack(1f) }
             }
             false
         }
         panel.translationY = panelH.toFloat()
-        panel.anim(520, Spring(0.92f, 11f)).translationY(0f).start()
+        animatePushBack(1f)
+        panel.spring(SPRING_SMOOTH).translationY(0f).start()
         dim.anim(280).alpha(1f).start()
         return SheetUi(l, head, title, left, body, scroll)
     }
@@ -2654,7 +2901,7 @@ open class MainActivity : Activity() {
                 setOnClickListener {
                     if (sel == i) return@setOnClickListener
                     sel = i; haptic()
-                    ind.anim(420, Spring(0.82f, 14f)).translationX(i * ind.width.toFloat()).start()
+                    ind.spring(SPRING_SNAPPY).translationX(i * ind.width.toFloat()).start()
                     onChange(i)
                 }
             }, llp(0, MATCH, 1f))
@@ -2974,7 +3221,7 @@ open class MainActivity : Activity() {
         if (!overviewShowing) {
             barHolder.alpha = 0f
             barHolder.translationY = barTy() + dp(46) * (if (v) -1 else 1)
-            barHolder.anim(560, Spring(0.78f)).alpha(1f).translationY(barTy()).start()
+            barHolder.spring(SPRING_SNAPPY).alpha(1f).translationY(barTy()).start()
         }
     }
 
@@ -3335,12 +3582,12 @@ open class MainActivity : Activity() {
                     val cell = v.parent as View
                     if (v !== thumb) {
                         cell.alpha = 0f; cell.scaleX = 0.9f; cell.scaleY = 0.9f
-                        cell.anim(460, Spring(0.85f)).alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(60L + i * 25L).start()
+                        cell.spring(SPRING_SMOOTH).alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(60L + i * 25L).start()
                     }
                     i++
                 }
                 overview.anim(240).alpha(1f).start()
-                overviewBar.anim(560, Spring(0.78f)).translationY(0f).start()
+                overviewBar.spring(SPRING_SNAPPY).translationY(0f).start()
                 if (thumb != null && bmp != null) {
                     thumb.alpha = 0f
                     fly(bmp, contentRect(), rectOf(thumb), opening = true) { thumb.alpha = 1f }
@@ -3357,7 +3604,7 @@ open class MainActivity : Activity() {
         if (target !== active) activate(target)
         val thumb = cardThumbs[target]
         barHolder.visibility = View.VISIBLE
-        barHolder.anim(520, Spring(0.8f)).alpha(1f).translationY(barTy()).start()
+        barHolder.spring(SPRING_SNAPPY).alpha(1f).translationY(barTy()).start()
         overviewShowing = false
         updateToolRow()
         overviewBar.anim(200).translationY(dp(100)).start()
@@ -3386,7 +3633,7 @@ open class MainActivity : Activity() {
         activate(t)
         overview.anim(220).alpha(0f).withEndAction { overview.visibility = View.GONE; overviewCards.removeAllViews(); cardThumbs.clear(); applyStatusColor() }.start()
         barHolder.visibility = View.VISIBLE
-        barHolder.anim(480, Spring(0.8f)).alpha(1f).translationY(barTy()).start()
+        barHolder.spring(SPRING_SNAPPY).alpha(1f).translationY(barTy()).start()
         overviewShowing = false
         updateToolRow()
         overviewBar.anim(200).translationY(dp(100)).start()
@@ -3585,7 +3832,7 @@ open class MainActivity : Activity() {
         var downX = 0f
         var dragging = false
         var longFired = false
-        val longPress = Runnable { longFired = true; haptic(); cell.anim(300, Spring(0.6f)).scaleX(1f).scaleY(1f).start(); showCardMenu(t, thumb, cell) }
+        val longPress = Runnable { longFired = true; haptic(); cell.spring(SPRING_SNAPPY).scaleX(1f).scaleY(1f).start(); showCardMenu(t, thumb, cell) }
         thumb.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -3603,12 +3850,12 @@ open class MainActivity : Activity() {
                     val dx = e.rawX - downX
                     if (longFired) Unit
                     else if (dragging && abs(dx) > cell.width * 0.35f) closeFromOverview(t, cell, if (dx > 0) 1 else -1)
-                    else if (dragging) cell.anim(480, Spring(0.6f)).translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).start()
-                    else { cell.anim(380, Spring(0.55f)).scaleX(1f).scaleY(1f).start(); closeOverview(t) }
+                    else if (dragging) cell.spring(SPRING_SNAPPY).translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).start()
+                    else { cell.spring(SPRING_BOUNCY).scaleX(1f).scaleY(1f).start(); closeOverview(t) }
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(longPress)
-                    cell.anim(420, Spring(0.6f)).translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).start()
+                    cell.spring(SPRING_SNAPPY).translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).start()
                 }
             }
             true
@@ -3632,7 +3879,7 @@ open class MainActivity : Activity() {
                     val now = rectOf(c)
                     c.translationX = (old.left - now.left).toFloat()
                     c.translationY = (old.top - now.top).toFloat()
-                    c.anim(500, Spring(0.82f)).translationX(0f).translationY(0f).start()
+                    c.spring(SPRING_SNAPPY).translationX(0f).translationY(0f).start()
                 }
             }
         }.start()
@@ -3668,8 +3915,8 @@ open class MainActivity : Activity() {
         }
         apply(if (opening) 0f else 1f)
         ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 460
-            interpolator = Spring(0.88f, 12f)
+            duration = SPRING_SMOOTH.duration
+            interpolator = SPRING_SMOOTH
             addUpdateListener { val f = it.animatedValue as Float; apply(if (opening) f else 1f - f) }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) { root.removeView(fl); onEnd() }
@@ -3685,7 +3932,7 @@ open class MainActivity : Activity() {
         p.addView(TextView(this).apply { text = msg; sp(14f, medium = true); setTextColor(pal.label); setPadding(dpi(20), dpi(12), dpi(20), dpi(12)); maxLines = 2 }, flp(WRAP, WRAP))
         root.addView(p, flp(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = insetTop + dpi(8) + if (topBar) barArea else 0 })
         p.alpha = 0f; p.translationY = -dp(40); p.scaleX = 0.8f; p.scaleY = 0.8f
-        p.anim(520, Spring(0.72f)).alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).start()
+        p.spring(SPRING_SNAPPY).alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).start()
         root.postDelayed({ p.anim(260).alpha(0f).translationY(-dp(30)).withEndAction { root.removeView(p) }.start() }, 1700)
     }
 }

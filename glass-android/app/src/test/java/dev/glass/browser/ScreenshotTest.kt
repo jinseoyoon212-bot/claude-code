@@ -166,4 +166,68 @@ class ScreenshotTest {
         a.setBarStyle(1)
         a.openToolbarEditor(); scrollSheet(a, 600); shot(a, "${p}27_editor_classic")
     }
+
+    /** 애니메이션 중간 프레임 (소프트웨어 그리기: 모양·위치 확인용) */
+    private fun frames(a: MainActivity, name: String, times: List<Long>) {
+        var t = 0L
+        val origin = android.os.SystemClock.uptimeMillis()
+        val root = a.window.decorView
+        val strip = Bitmap.createBitmap(root.width / 2 * times.size, root.height / 2, Bitmap.Config.ARGB_8888)
+        val sc = Canvas(strip)
+        times.forEachIndexed { i, at ->
+            // idle 은 애니메이션이 끝날 때까지 프레임을 몰아서 돌리므로, 작업을 하나씩 실행하며 시계를 확인
+            var guard = 0
+            while (android.os.SystemClock.uptimeMillis() - origin < at * SLOW && guard++ < 200000) {
+                val sl = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                if (sl.isIdle) sl.idleFor(java.time.Duration.ofMillis(4)) else sl.runOneTask()
+            }
+            t = at
+            root.measure(android.view.View.MeasureSpec.makeMeasureSpec(root.width, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(root.height, android.view.View.MeasureSpec.EXACTLY))
+            root.layout(0, 0, root.width, root.height)
+            val bmp = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmp))
+            sc.drawBitmap(Bitmap.createScaledBitmap(bmp, root.width / 2, root.height / 2, true), (i * root.width / 2).toFloat(), 0f, null)
+        }
+        File(dir, "$name.png").outputStream().use { strip.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private val SLOW = 20L
+
+    @Test fun motion() {
+        val a = launch()
+        // 애니메이션을 20배 느리게 해서 중간 프레임을 정확히 찍음 (렌더링 중 시계가 크게 건너뛰는 것 보정)
+        android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.javaPrimitiveType).invoke(null, SLOW.toFloat())
+        a.navigate("https://example.com/")
+        addBackdrop(a)
+        settle()
+        val ts = listOf(0L, 40L, 90L, 160L, 260L, 600L)
+        a.showMoreMenu(); frames(a, "30_menu_open", ts)
+        a.onBackPressed(); frames(a, "31_menu_close", ts)
+        settle(15000)
+        val m = MainActivity::class.java.getDeclaredMethod("setMinimized", Boolean::class.java).apply { isAccessible = true }
+        m.invoke(a, true); frames(a, "32_bar_collapse", ts)
+        settle(15000)
+        m.invoke(a, false); frames(a, "33_bar_expand", ts)
+        settle(15000)
+        a.openLibrary(0); frames(a, "34_sheet", listOf(0L, 60L, 140L, 250L, 400L, 700L))
+        a.onBackPressed(); settle(20000)
+
+        // 주소창을 왼쪽으로 끌어 다음 탭으로: 손가락을 따라 페이지가 움직이고, 놓으면 다음 탭이 활성화
+        val first = a.active!!
+        val second = a.newTab("https://github.com/", activate = false)
+        settle(2000)
+        val nb = MainActivity::class.java.getDeclaredField("normalBox").apply { isAccessible = true }.get(a) as android.view.View
+        val loc = IntArray(2); nb.getLocationOnScreen(loc)
+        val x0 = loc[0] + nb.width * 0.7f; val y0 = loc[1] + nb.height / 2f
+        fun ev(action: Int, x: Float, t: Long) = android.view.MotionEvent.obtain(0, t, action, x, y0, 0).apply { setLocation(x - loc[0], y0 - loc[1]) }
+        nb.dispatchTouchEvent(ev(0, x0, 0))
+        for (i in 1..10) nb.dispatchTouchEvent(ev(2, x0 - i * 30f, i * 16L))
+        frames(a, "35_tab_drag", listOf(0L))
+        nb.dispatchTouchEvent(ev(1, x0 - 300f, 180L))
+        settle(20000)
+        org.junit.Assert.assertSame(second, a.active)
+        org.junit.Assert.assertNotSame(first, a.active)
+        android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.javaPrimitiveType).invoke(null, 1f)
+    }
 }
