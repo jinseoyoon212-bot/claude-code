@@ -444,8 +444,8 @@ const toDate=m=>{const [y,mo,d]=String(m.date||'').split('-').map(Number);const 
 const fmtD=d=>d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
 const fmtT=d=>d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
 const isoDay=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-const NOTE_OPEN='Edit mode lets you change meetings and club rules. Only the admin can assign characters to members.';
-const NOTE_LOCKED='Log in to edit: members log in on the Chat room tab, or use Admin login. Only the admin can assign characters.';
+const NOTE_OPEN='Edit mode is on: you can change meetings, club rules and who plays which character.';
+const NOTE_LOCKED='The board is read-only. Use Admin login to edit meetings, club rules and characters.';
 
 /* ---------- board ---------- */
 const sortedMeets=()=>meetings.map(m=>({...m,d:toDate(m)})).filter(m=>!isNaN(m.d)).sort((a,b)=>a.d-b.d);
@@ -487,10 +487,10 @@ async function syncMe(){
  try{const j=await api('GET','/me');me=j.member;isAdmin=j.admin;if(!me){tok.m=null;store.set('hp.mt',null)}if(!isAdmin){tok.a=null;store.set('hp.at',null)}}catch(e){}
  applyRole();showRoom()}
 function setEditing(on){editing=on;document.body.classList.toggle('editing',on);$('#editToggle').setAttribute('aria-pressed',on);$('#editToggle').textContent=on?'Done editing':'Edit board'}
-function applyRole(){const can=!!(me||isAdmin);document.body.classList.toggle('is-admin',isAdmin);
+function applyRole(){const can=isAdmin;document.body.classList.toggle('is-admin',isAdmin);
  $('#adminBtn').textContent=isAdmin?'Admin: log out':'Admin login';
  if(!can&&editing)setEditing(false);$('#editNote').textContent=can?NOTE_OPEN:NOTE_LOCKED}
-$('#editToggle').addEventListener('click',()=>{if(!(me||isAdmin)){toast(NOTE_LOCKED);return}setEditing(!editing)});
+$('#editToggle').addEventListener('click',()=>{if(!isAdmin){toast(NOTE_LOCKED);return}setEditing(!editing)});
 $('#adminBtn').addEventListener('click',async()=>{
  if(isAdmin){try{await api('POST','/logout',{which:'admin'})}catch(e){}tok.a=null;store.set('hp.at',null);isAdmin=false;applyRole();toast('Admin logged out.');return}
  openDlg('Admin login',[{k:'pw',label:'Admin password',type:'password',max:100}],async()=>{

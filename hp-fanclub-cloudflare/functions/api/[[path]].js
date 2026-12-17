@@ -107,12 +107,12 @@ export async function onRequest({request:req,env,params}){
       await dropToken(env,b.which==='admin'?req.headers.get('x-admin'):req.headers.get('x-member'));return J({ok:true})}
 
     const me=await memberOf(env,req),admin=await isAdmin(env,req),signed=!!me||admin;
-    const need=(ok,msg)=>ok?null:fail(401,msg,'session');
+    const needAdmin=()=>admin?null:fail(signed?403:401,'Only the admin can edit the board. Use Admin login.','admin');
 
-    // ---------- meetings & rules (any logged-in member, or admin) ----------
+    // ---------- meetings & rules (admin only) ----------
     let mm;
     if((mm=p.match(/^\/meetings\/([a-z0-9]{1,20})$/))){
-      const bad=need(signed,'Log in to edit the board.');if(bad)return bad;
+      const bad=needAdmin();if(bad)return bad;
       if(m==='DELETE'){await env.DB.prepare('DELETE FROM meetings WHERE id=?').bind(mm[1]).run();return J({ok:true})}
       if(m==='PUT'){const b=await readBody(req)||{},t=String(b.title||'').trim().slice(0,60),pl=String(b.place||'').trim().slice(0,80),d=String(b.desc||'').trim().slice(0,160);
         if(!t||!/^\d{4}-\d{2}-\d{2}$/.test(b.date||'')||!/^\d{2}:\d{2}$/.test(b.time||'00:00'))return fail(400,'Title and a valid date are required.');
@@ -121,7 +121,7 @@ export async function onRequest({request:req,env,params}){
         if(!exists&&cnt.n>=300)return fail(400,'Too many meetings. Delete old ones first.');
         await env.DB.prepare('INSERT OR REPLACE INTO meetings(id,title,day,hhmm,place,details,color) VALUES(?,?,?,?,?,?,?)')
           .bind(mm[1],t,b.date,b.time||'00:00',pl,d,COLORS.includes(b.color)?b.color:'Yellow').run();return J({ok:true})}}
-    if(p==='/rules'&&m==='PUT'){const bad=need(signed,'Log in to edit the board.');if(bad)return bad;
+    if(p==='/rules'&&m==='PUT'){const bad=needAdmin();if(bad)return bad;
       const b=await readBody(req)||{};if(!Array.isArray(b.items))return fail(400,'Invalid rules.');
       const items=b.items.map(x=>String(x).trim().slice(0,200)).filter(Boolean).slice(0,30);
       await env.DB.prepare("INSERT OR REPLACE INTO kv(k,v) VALUES('rules',?)").bind(JSON.stringify(items)).run();return J({ok:true})}

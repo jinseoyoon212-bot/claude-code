@@ -50,7 +50,7 @@ npx wrangler pages deploy public --project-name hp-fanclub --branch main
 1. 사이트 맨 위 **Admin login** → 5번에서 정한 관리자 비밀번호 입력.
 2. **Edit board** → *Who's who* 에서 각 캐릭터에 멤버 본명을 지정 (예: Harry Potter → 김철수).
 3. 멤버에게 주소를 알려 주기. 멤버는 **Chat room** 탭에서 캐릭터 선택 → 본명 → 비밀번호(처음엔 새로 정하기).
-4. 일정/규칙은 로그인한 멤버 누구나 편집, **배역 지정과 비밀번호 초기화는 관리자만** 가능해요.
+4. **일정, 규칙, 배역 지정, 비밀번호 초기화는 모두 관리자만** 할 수 있어요. 멤버는 채팅과 시험만 쓸 수 있어요.
 
 비밀번호를 잊은 멤버: 관리자가 Who's who → *Change member* → **Reset password**.
 
@@ -59,7 +59,7 @@ npx wrangler pages deploy public --project-name hp-fanclub --branch main
 | 기능 | 로그인 안 함 | 멤버 | 관리자 |
 |---|---|---|---|
 | 보드 보기, HPFT 시험 | O | O | O |
-| 일정/규칙 편집 | X | O | O |
+| 일정/규칙 편집 | X | X | O |
 | 채팅 읽기/쓰기 | X | O | X (멤버로 따로 로그인) |
 | 배역 지정, 비밀번호 초기화 | X | X | O |
 
