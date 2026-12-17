@@ -315,7 +315,7 @@ dialog[open]::backdrop{animation:fadein .22s ease-out}
     <!-- BOARD -->
     <section id="board" class="view" role="tabpanel" aria-labelledby="t-board">
       <div class="editbar"><p id="editNote">Loading…</p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="toggle" id="adminBtn" style="border-color:var(--blue);color:var(--blue)">Admin login</button><button class="toggle" id="editToggle" aria-pressed="false">Edit board</button></div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="toggle" id="adminBtn" style="border-color:var(--blue);color:var(--blue)">Admin login</button><button class="toggle" id="pushBtn" type="button" aria-pressed="false">🔔 Notifications: off</button><button class="toggle" id="editToggle" aria-pressed="false">Edit board</button></div></div>
       <div class="hero">
         <div>
           <h2 id="nextTitle">Next meeting</h2>
@@ -700,12 +700,37 @@ $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();const err
   me=r.member;resetFeed();$('#lgPw').value='';$('#lgPw2').value='';err('');applyRole();showRoom();loadBoard(true)}
  catch(x){err(writeErr(x))}
  finally{$('#lgBtn').disabled=false}});
-function showRoom(){const ok=!!me;$('#loginForm').hidden=ok;$('#room').hidden=!ok;
+function showRoom(){const ok=!!me;syncPush();$('#loginForm').hidden=ok;$('#room').hidden=!ok;
  if(!ok)return;const c=CHAR_BY_ID[me.char];
  $('#meCard').style.setProperty('--c',HOUSES[c[1]].c);
  $('#meCard').innerHTML=`<b>${esc(c[0])}</b>${esc(me.name)} · ${c[1]}`;pollChat()}
 $('#logout').addEventListener('click',async()=>{try{await api('POST','/logout',{which:'member'})}catch(e){}
  tok.m=null;store.set('hp.mt',null);me=null;resetFeed();applyRole();showRoom()});
+
+/* ---------- push notifications ---------- */
+const pushOK='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+let pushSub=null,pushChar=null;
+const b64u=s=>{const p='='.repeat((4-s.length%4)%4),r=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(r,c=>c.charCodeAt(0))};
+function drawPush(){const b=$('#pushBtn'),on=!!pushSub;b.setAttribute('aria-pressed',on);
+ b.textContent=!pushOK?'🔔 Notifications: n/a':on?'🔔 Notifications: on':'🔔 Notifications: off'}
+async function syncPush(){if(!pushSub)return;const k=me?me.char:'';if(k===pushChar)return;pushChar=k;
+ try{await api('POST','/push/sub',{endpoint:pushSub.endpoint})}catch(e){pushChar=null}}
+async function initPush(){drawPush();if(!pushOK)return;
+ try{const reg=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
+  pushSub=Notification.permission==='granted'?await reg.pushManager.getSubscription():null;drawPush();syncPush()}catch(e){}}
+async function togglePush(){
+ if(!pushOK){toast('This browser can\'t receive notifications. On iPhone: Share → Add to Home Screen, then open the app from the Home Screen.');return}
+ try{const reg=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
+  if(pushSub){const ep=pushSub.endpoint;await pushSub.unsubscribe();pushSub=null;pushChar=null;try{await api('POST','/push/unsub',{endpoint:ep})}catch(e){}drawPush();toast('Notifications turned off on this device.');return}
+  if(Notification.permission==='denied'){toast('Notifications are blocked. Allow them in your browser or phone settings for this site, then try again.');return}
+  if(await Notification.requestPermission()!=='granted'){toast('Permission was not granted.');return}
+  const {key}=await api('GET','/push/key');
+  pushSub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(key)});pushChar=null;await syncPush();drawPush();
+  toast('Notifications are on: announcements, new meetings'+(me?' and new chat messages.':'. Log in to the chat to also get chat messages.'))}
+ catch(e){toast('Could not turn notifications on: '+(e&&e.message||'unknown error'))}}
+$('#pushBtn').addEventListener('click',togglePush);
+if(pushOK)navigator.serviceWorker.addEventListener('message',e=>{const t=e.data&&e.data.tab;if(['board','chat','test'].includes(t))show(t)});
+initPush();
 
 /* ---------- chat (Telegram-style) ---------- */
 const status=t=>{$('#chatStatus').textContent=t};

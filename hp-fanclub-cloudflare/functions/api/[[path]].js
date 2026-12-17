@@ -19,6 +19,8 @@ function ensureSchema(env){return schemaReady??=(async()=>{
   await env.DB.batch([
     env.DB.prepare('CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, char_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, w INTEGER NOT NULL DEFAULT 0, h INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL, ts INTEGER NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS reactions(msg_id INTEGER NOT NULL, char_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY(msg_id,char_id,emoji))'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS push_subs(endpoint TEXT PRIMARY KEY, char_id TEXT, ts INTEGER NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS pushq(id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, tag TEXT NOT NULL, tab TEXT NOT NULL, ts INTEGER NOT NULL)'),
     ...add.map(([n,t])=>env.DB.prepare(`ALTER TABLE chat ADD COLUMN ${n} ${t}`))]);
 })().catch(e=>{schemaReady=null;throw e})}
 
@@ -50,7 +52,38 @@ async function isAdmin(env,req){const t=req.headers.get('x-admin');if(!t)return 
   return !!await env.DB.prepare("SELECT 1 AS x FROM sessions WHERE th=? AND kind='admin' AND exp>?").bind(hex(await sha(t)),Date.now()).first()}
 const dropToken=async(env,t)=>{if(t)await env.DB.prepare('DELETE FROM sessions WHERE th=?').bind(hex(await sha(t))).run()};
 
-export async function onRequest({request:req,env,params}){
+
+/* >>> web push (VAPID, payload-less: the service worker fetches the text from /api/push/peek) */
+const ub=u=>btoa(String.fromCharCode(...u)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const PUSH_HOST=/^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]+\.push\.services\.mozilla\.com|[a-z0-9.-]*push\.apple\.com|[a-z0-9.-]+\.notify\.windows\.com)$/;
+const goodEndpoint=e=>{try{const u=new URL(e);return e.length<=1000&&u.protocol==='https:'&&!u.port&&PUSH_HOST.test(u.hostname)}catch{return false}};
+let vapidP=null;
+function getVapid(env){return vapidP??=(async()=>{
+  let row=await env.DB.prepare("SELECT v FROM kv WHERE k='vapid'").first();
+  if(!row){const kp=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+    const jwk=await crypto.subtle.exportKey('jwk',kp.privateKey),pub=ub(new Uint8Array(await crypto.subtle.exportKey('raw',kp.publicKey)));
+    await env.DB.prepare("INSERT OR IGNORE INTO kv(k,v) VALUES('vapid',?)").bind(JSON.stringify({jwk,pub})).run();
+    row=await env.DB.prepare("SELECT v FROM kv WHERE k='vapid'").first()}
+  const {jwk,pub}=JSON.parse(row.v);
+  return {pub,key:await crypto.subtle.importKey('jwk',jwk,{name:'ECDSA',namedCurve:'P-256'},false,['sign'])}})().catch(e=>{vapidP=null;throw e})}
+async function vapidHeader(env,endpoint,site){const v=await getVapid(env),part=o=>ub(enc.encode(JSON.stringify(o)));
+  const unsigned=part({typ:'JWT',alg:'ES256'})+'.'+part({aud:new URL(endpoint).origin,exp:Math.floor(Date.now()/1000)+12*3600,sub:site});
+  const sig=new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},v.key,enc.encode(unsigned)));
+  return `vapid t=${unsigned}.${ub(sig)}, k=${v.pub}`}
+// Queue a notification for matching devices, then wake them up. cond = SQL on push_subs.
+async function notify(env,site,{title,body,tag,tab,cond='1=1',args=[]}){
+  const subs=(await env.DB.prepare(`SELECT endpoint FROM push_subs WHERE ${cond} LIMIT 40`).bind(...args).all()).results;
+  if(!subs.length)return;const now=Date.now();
+  await env.DB.batch(subs.map(s=>env.DB.prepare('INSERT INTO pushq(endpoint,title,body,tag,tab,ts) VALUES(?,?,?,?,?,?)').bind(s.endpoint,title.slice(0,80),body.slice(0,160),tag,tab,now)));
+  const run=Promise.all(subs.map(async s=>{try{
+    const r=await fetch(s.endpoint,{method:'POST',headers:{authorization:await vapidHeader(env,s.endpoint,site),ttl:'86400',urgency:'normal'}});
+    if(r.status===404||r.status===410)await env.DB.batch([env.DB.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(s.endpoint),env.DB.prepare('DELETE FROM pushq WHERE endpoint=?').bind(s.endpoint)])
+  }catch{}}));
+  await run}
+/* <<< web push */
+
+export async function onRequest(ctx){
+  const {request:req,env,params}=ctx,wait=p=>{try{ctx.waitUntil(p)}catch{}};
   if(!env.DB)return fail(500,'The D1 database binding "DB" is missing. See README.');
   try{await ensureSchema(env)}catch(e){try{await ensureSchema(env)}catch(e2){return fail(500,'Database setup failed. See README.')}}
   const p='/'+[].concat(params.path||[]).join('/'),m=req.method;
@@ -109,6 +142,22 @@ export async function onRequest({request:req,env,params}){
     const me=await memberOf(env,req),admin=await isAdmin(env,req),signed=!!me||admin;
     const needAdmin=()=>admin?null:fail(signed?403:401,'Only the admin can edit the board. Use Admin login.','admin');
 
+    // ---------- push notifications ----------
+    const site=new URL(req.url).origin;
+    if(p==='/push/key'&&m==='GET')return J({key:(await getVapid(env)).pub});
+    if(p==='/push/sub'&&m==='POST'){const b=await readBody(req)||{};if(!goodEndpoint(b.endpoint))return fail(400,'Unsupported push service.');
+      const n=await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subs').first();
+      const has=await env.DB.prepare('SELECT 1 AS x FROM push_subs WHERE endpoint=?').bind(b.endpoint).first();
+      if(!has&&n.n>=500)return fail(400,'Too many devices registered.');
+      await env.DB.prepare('INSERT OR REPLACE INTO push_subs(endpoint,char_id,ts) VALUES(?,?,?)').bind(b.endpoint,me?me.char:null,Date.now()).run();return J({ok:true})}
+    if(p==='/push/unsub'&&m==='POST'){const b=await readBody(req)||{};if(typeof b.endpoint!=='string')return fail(400,'Bad request.');
+      await env.DB.batch([env.DB.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(b.endpoint),env.DB.prepare('DELETE FROM pushq WHERE endpoint=?').bind(b.endpoint)]);return J({ok:true})}
+    if(p==='/push/peek'&&m==='POST'){const b=await readBody(req)||{};if(typeof b.endpoint!=='string')return fail(400,'Bad request.');
+      const rows=(await env.DB.prepare('SELECT id,title,body,tag,tab FROM pushq WHERE endpoint=? ORDER BY id LIMIT 20').bind(b.endpoint).all()).results;
+      if(rows.length)await env.DB.prepare(`DELETE FROM pushq WHERE id IN (${rows.map(()=>'?').join(',')})`).bind(...rows.map(r=>r.id)).run();
+      if(Math.random()<.05)await env.DB.prepare('DELETE FROM pushq WHERE ts<?').bind(Date.now()-864e5).run();
+      return J({items:rows})}
+
     // ---------- meetings & rules (admin only) ----------
     let mm;
     if((mm=p.match(/^\/meetings\/([a-z0-9]{1,20})$/))){
@@ -120,10 +169,12 @@ export async function onRequest({request:req,env,params}){
         const exists=await env.DB.prepare('SELECT 1 AS x FROM meetings WHERE id=?').bind(mm[1]).first();
         if(!exists&&cnt.n>=300)return fail(400,'Too many meetings. Delete old ones first.');
         await env.DB.prepare('INSERT OR REPLACE INTO meetings(id,title,day,hhmm,place,details,color) VALUES(?,?,?,?,?,?,?)')
-          .bind(mm[1],t,b.date,b.time||'00:00',pl,d,COLORS.includes(b.color)?b.color:'Yellow').run();return J({ok:true})}}
+          .bind(mm[1],t,b.date,b.time||'00:00',pl,d,COLORS.includes(b.color)?b.color:'Yellow').run();
+        wait(notify(env,site,{title:exists?'📅 Meeting updated':'📅 New meeting',body:`${t} · ${b.date} ${b.time||''}${pl?' · '+pl:''}`,tag:'mtg-'+mm[1],tab:'board'}).catch(()=>{}));return J({ok:true})}}
     if(p==='/notice'&&m==='PUT'){const bad=needAdmin();if(bad)return bad;
       const b=await readBody(req)||{};const t=String(b.text??'').trim().slice(0,500);
-      if(t)await env.DB.prepare("INSERT OR REPLACE INTO kv(k,v) VALUES('notice',?)").bind(t).run();
+      if(t){await env.DB.prepare("INSERT OR REPLACE INTO kv(k,v) VALUES('notice',?)").bind(t).run();
+        wait(notify(env,site,{title:'📣 Announcement',body:t,tag:'notice',tab:'board'}).catch(()=>{}))}
       else await env.DB.prepare("DELETE FROM kv WHERE k='notice'").run();return J({ok:true})}
     if(p==='/rules'&&m==='PUT'){const bad=needAdmin();if(bad)return bad;
       const b=await readBody(req)||{};if(!Array.isArray(b.items))return fail(400,'Invalid rules.');
@@ -192,6 +243,7 @@ export async function onRequest({request:req,env,params}){
       const nonce=/^[a-z0-9]{6,40}$/.test(String(b.nonce||''))?String(b.nonce):null,ch=CHARS[me.char],ts=Date.now();
       const r=await env.DB.prepare('INSERT INTO chat(char_id,name,real_name,house,body,ts,file_id,reply_to,nonce,deleted,upd) VALUES(?,?,?,?,?,?,?,?,?,0,?)').bind(me.char,ch[0],me.name,ch[1],text,ts,fileId,replyTo,nonce,ts).run();
       const last=r.meta?.last_row_id;
+      wait(notify(env,site,{title:ch[0],body:text||'📎 Sent a file',tag:'chat',tab:'chat',cond:'char_id IS NOT NULL AND char_id<>?',args:[me.char]}).catch(()=>{}));
       if(last>2000){const cut=last-2000;await env.DB.batch([
         env.DB.prepare('DELETE FROM files WHERE id IN (SELECT file_id FROM chat WHERE id<=? AND file_id IS NOT NULL)').bind(cut),
         env.DB.prepare('DELETE FROM reactions WHERE msg_id<=?').bind(cut),env.DB.prepare('DELETE FROM chat WHERE id<=?').bind(cut)])}

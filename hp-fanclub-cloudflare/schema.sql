@@ -20,3 +20,5 @@ INSERT OR IGNORE INTO meetings VALUES('m3','Movie night','2027-01-23','18:30','R
 INSERT OR IGNORE INTO meetings VALUES('m4','House Cup trivia','2027-02-06','14:00','Great Hall Café, 2F','Team quiz by house. Points to the winners!','Pink');
 INSERT OR IGNORE INTO meetings VALUES('m5','Wand-making workshop','2027-02-20','14:00','Ollivanders corner, maker space','Craft your own wand from wood and resin.','Lilac');
 INSERT OR IGNORE INTO kv VALUES('rules','["New members take the HPFT — 13 of 15 to join.","Spoilers for the new series go in a spoiler thread.","House pride yes, house wars no.","Bring snacks (Chocolate Frogs count)."]');
+CREATE TABLE IF NOT EXISTS push_subs(endpoint TEXT PRIMARY KEY, char_id TEXT, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS pushq(id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, tag TEXT NOT NULL, tab TEXT NOT NULL, ts INTEGER NOT NULL);
