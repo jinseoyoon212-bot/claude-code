@@ -735,7 +735,7 @@ function addMsg(m,animate){
 function trim(){while(feed.children.length>420){const el=feed.firstElementChild;if(el.dataset&&el.dataset.id){const k=rowKey(el);rows.delete(k);data.delete(k)}el.remove()}}
 function updPill(){const pill=$('#toBottom');pill.hidden=atBottom();$('#newCount').textContent=unseen>0?unseen:''}
 async function pollChat(){if(polling||!me)return;polling=true;
- try{const j=await api('GET',`/chat?after=${lastId}&since=${since}`),first=!chatLoaded,stick=atBottom()||first;chatLoaded=true;since=j.now;let added=0;
+ try{const j=await api('GET',`/chat?after=${lastId}&since=${since}`),first=!chatLoaded,stick=atBottom()||first;chatLoaded=true;since=j.now-5000;let added=0;
   for(const m of j.messages){const mine=m.cid===me.char;
    if(addMsg(m,!first&&!mine)){added++;if(!mine&&!first&&!stick)unseen++}if(m.id>lastId)lastId=m.id}
   for(const m of j.changed){const row=rows.get(m.id);if(row){data.set(m.id,m);patch(row,m)}}
