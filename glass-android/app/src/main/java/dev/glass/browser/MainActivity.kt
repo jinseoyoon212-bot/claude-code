@@ -279,6 +279,7 @@ open class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Fonts.init(this)
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         pal = Palette(dark || isPrivate, Build.VERSION.SDK_INT >= 31)
         barDark = pal.dark
@@ -622,6 +623,17 @@ open class MainActivity : Activity() {
             settings.javaScriptEnabled = true
             setBackgroundColor(Color.TRANSPARENT)
             webViewClient = object : WebViewClient() {
+                // 읽기 화면의 글꼴(Pretendard)을 앱 리소스에서 제공
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    if (request.url.host != "glass.fonts") return null
+                    val res = when (request.url.lastPathSegment) {
+                        "pretendard_regular.otf" -> R.font.pretendard_regular
+                        "pretendard_semibold.otf" -> R.font.pretendard_semibold
+                        else -> return null
+                    }
+                    return WebResourceResponse("font/otf", null, 200, "OK",
+                        mapOf("Access-Control-Allow-Origin" to "*"), resources.openRawResource(res))
+                }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val t = active ?: return true
                     exitReader(t)

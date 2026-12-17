@@ -72,10 +72,28 @@ fun ripple(color: Int, mask: Drawable?, content: Drawable? = null) =
 
 fun hostOf(url: String): String = Uri.parse(url).host?.removePrefix("www.") ?: url
 
+/**
+ * 앱 글꼴. iOS 글꼴(SF Pro / Apple SD 산돌고딕 Neo)은 Apple 기기 전용이라,
+ * 비율·자간이 가장 가까운 오픈 라이선스 글꼴 Pretendard 를 쓴다. 굵게 = iOS 처럼 SemiBold(600).
+ */
+object Fonts {
+    var regular: Typeface = Typeface.DEFAULT
+    var medium: Typeface = Typeface.DEFAULT
+    var semibold: Typeface = Typeface.DEFAULT_BOLD
+    fun init(ctx: Context) {
+        runCatching {
+            regular = ctx.resources.getFont(R.font.pretendard_regular)
+            medium = ctx.resources.getFont(R.font.pretendard_medium)
+            semibold = ctx.resources.getFont(R.font.pretendard_semibold)
+        }
+    }
+}
+
 fun TextView.sp(size: Float, bold: Boolean = false, medium: Boolean = false): TextView {
     textSize = size
-    if (bold) typeface = Typeface.DEFAULT_BOLD
-    else if (medium) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    typeface = when { bold -> Fonts.semibold; medium -> Fonts.medium; else -> Fonts.regular }
+    // iOS 본문 글자처럼 큰 글자일수록 자간을 살짝 좁힘
+    letterSpacing = when { size >= 20f -> -0.02f; size >= 15f -> -0.012f; else -> 0f }
     return this
 }
 
@@ -98,7 +116,7 @@ fun siteIcon(ctx: Context, pal: Palette, url: String, title: String, sizePx: Int
     val letter = TextView(ctx).apply {
         text = (title.ifBlank { host }).trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
         setTextColor(Color.WHITE)
-        typeface = Typeface.DEFAULT_BOLD
+        typeface = Fonts.semibold
         setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx * 0.44f)
         gravity = Gravity.CENTER
     }
@@ -373,7 +391,7 @@ fun letterBitmap(title: String, url: String, size: Int): Bitmap {
     c.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
     p.color = Color.WHITE
     p.textSize = size * 0.5f
-    p.typeface = Typeface.DEFAULT_BOLD
+    p.typeface = Fonts.semibold
     p.textAlign = android.graphics.Paint.Align.CENTER
     val ch = (title.ifBlank { host }.firstOrNull { it.isLetterOrDigit() } ?: '?').uppercase()
     c.drawText(ch, size / 2f, size / 2f - (p.descent() + p.ascent()) / 2, p)
@@ -397,7 +415,7 @@ class TopCropImageView(context: Context) : ImageView(context) {
 /** 툴바 미리보기용 배경: 유리의 굴절과 색 번짐이 잘 보이도록 색과 글줄이 섞인 가짜 웹페이지 */
 class SampleBackdrop(context: Context, private val dark: Boolean) : View(context) {
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
+    private val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.semibold }
 
     override fun onDraw(c: android.graphics.Canvas) {
         val w = width.toFloat(); val h = height.toFloat(); val d = resources.displayMetrics.density

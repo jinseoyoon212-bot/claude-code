@@ -53,7 +53,7 @@ object Reader {
         Triple("검정", "#000000", "#D8D8DC"),
     )
     val FONTS = listOf(
-        "시스템" to "-apple-system, 'Noto Sans KR', 'Roboto', sans-serif",
+        "시스템" to "'Pretendard', -apple-system, 'Noto Sans KR', sans-serif",
         "명조" to "'Noto Serif KR', 'Noto Serif CJK KR', serif",
         "고정폭" to "'Roboto Mono', monospace",
     )
@@ -65,6 +65,8 @@ object Reader {
         return """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
+@font-face{font-family:'Pretendard';font-weight:400;src:url('https://glass.fonts/pretendard_regular.otf')}
+@font-face{font-family:'Pretendard';font-weight:600 700;src:url('https://glass.fonts/pretendard_semibold.otf')}
 html{background:$bg;color:$fg;-webkit-text-size-adjust:none}
 body{margin:0 auto;max-width:680px;padding:24px 22px 140px;font:${size * 0.19}px/1.6 $ff;word-break:keep-all;overflow-wrap:anywhere}
 .site{font-size:.72em;opacity:.6;letter-spacing:.02em;margin-bottom:6px}

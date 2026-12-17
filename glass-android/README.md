@@ -10,7 +10,7 @@ UI는 전부 네이티브(Kotlin)로 그리고, 웹페이지 렌더링만 안드
 
 ## 설치
 
-`release/Glass-0.7.0.apk` 를 휴대폰으로 옮겨 실행 → "출처를 알 수 없는 앱 설치" 허용.
+`release/Glass-0.8.0.apk` 를 휴대폰으로 옮겨 실행 → "출처를 알 수 없는 앱 설치" 허용.
 설정 › 기본 앱 › 브라우저 앱에서 Glass 를 기본 브라우저로 지정할 수 있습니다.
 
 - 최소 Android 8.0 (API 26), 대상 Android 15 (API 35)
@@ -57,6 +57,18 @@ UI는 전부 네이티브(Kotlin)로 그리고, 웹페이지 렌더링만 안드
 웹뷰 공통 기능: 파일 업로드 · 전체화면 동영상 · 팝업 → 새 탭 · `intent:` 외부 앱 링크 · 탭 복원.
 
 ![툴바](docs/toolbar.png)
+
+## 글꼴
+
+SF Pro / Apple SD Gothic Neo 는 Apple 기기 외 배포가 금지되어 있어, 가장 가까운 공개 글꼴 **Pretendard**(SIL OFL 1.1)를 앱 전체와 읽기 화면에 내장했습니다.
+
+| 용도 | 굵기 | 자간 |
+|---|---|---|
+| 본문·목록 | Regular 400 | 15pt 이상 −1.2% |
+| 주소 막대·버튼 | Medium 500 | 동일 |
+| 제목·강조 | SemiBold 600 | 20pt 이상 −2% |
+
+라이선스 전문: `app/src/main/assets/licenses/Pretendard-OFL.txt` (APK 안에 함께 배포)
 
 ## iOS 26 컨트롤
 
