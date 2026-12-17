@@ -8,6 +8,20 @@ const KEY=[0,2,1,1,2,2,1,1,0,2,3,1,0,1,2], PASS_MAX_WRONG=2;
 const COLORS=['Yellow','Mint','Blue','Pink','Lilac'];
 const MEMBER_TTL=30*864e5, ADMIN_TTL=12*36e5, WINDOW=6e5, MAX_FAILS=5;
 
+const MAX_RAW=1200000, MAX_B64=1600000;   // one file: 1.2 MB (stored as base64 text in D1, row limit is 2 MB)
+const RX=['\u{1F44D}','\u2764\uFE0F','\u{1F602}','\u{1F62E}','\u{1F622}','\u{1F389}'];   // allowed reactions
+
+// Upgrades an existing database in place the first time the API runs (no manual SQL needed).
+let schemaReady=null;
+function ensureSchema(env){return schemaReady??=(async()=>{
+  const cols=(await env.DB.prepare('PRAGMA table_info(chat)').all()).results.map(c=>c.name);
+  const add=[['file_id','TEXT'],['reply_to','INTEGER'],['nonce','TEXT'],['deleted','INTEGER NOT NULL DEFAULT 0'],['upd','INTEGER NOT NULL DEFAULT 0']].filter(([n])=>!cols.includes(n));
+  await env.DB.batch([
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, char_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, w INTEGER NOT NULL DEFAULT 0, h INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL, ts INTEGER NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS reactions(msg_id INTEGER NOT NULL, char_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY(msg_id,char_id,emoji))'),
+    ...add.map(([n,t])=>env.DB.prepare(`ALTER TABLE chat ADD COLUMN ${n} ${t}`))]);
+})().catch(e=>{schemaReady=null;throw e})}
+
 const enc=new TextEncoder();
 const J=(o,s=200)=>new Response(JSON.stringify(o),{status:s,headers:{'content-type':'application/json','cache-control':'no-store'}});
 const fail=(s,error,code)=>J({error,code},s);
@@ -38,6 +52,7 @@ const dropToken=async(env,t)=>{if(t)await env.DB.prepare('DELETE FROM sessions W
 
 export async function onRequest({request:req,env,params}){
   if(!env.DB)return fail(500,'The D1 database binding "DB" is missing. See README.');
+  try{await ensureSchema(env)}catch(e){try{await ensureSchema(env)}catch(e2){return fail(500,'Database setup failed. See README.')}}
   const p='/'+[].concat(params.path||[]).join('/'),m=req.method;
   try{
     // ---------- public ----------
@@ -120,18 +135,81 @@ export async function onRequest({request:req,env,params}){
       if(m==='PUT'){const b=await readBody(req)||{},who=String(b.member||'').trim().slice(0,40);if(!who)return fail(400,'Enter a name.');
         await env.DB.prepare('INSERT OR REPLACE INTO cast_roles(char_id,member) VALUES(?,?)').bind(id,who).run();await wipe();return J({ok:true})}}
 
+    // ---------- files (logged-in members only) ----------
+    if(p==='/files'&&m==='POST'){
+      if(!me)return fail(401,'Log in to upload files.','session');
+      if(parseInt(req.headers.get('content-length')||'0',10)>MAX_B64+200)return fail(413,'File is too large (max 1.2 MB).');
+      const b64=(await req.text()).trim();
+      if(b64.length<4||b64.length>MAX_B64||b64.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(b64))return fail(400,'Invalid file data.');
+      const size=b64.length/4*3-(b64.endsWith('==')?2:b64.endsWith('=')?1:0);
+      if(size>MAX_RAW)return fail(413,'File is too large (max 1.2 MB).');
+      const head=atob(b64.slice(0,24)),sp=new URL(req.url).searchParams;
+      // the server decides what is an image by its first bytes; everything else is a plain download
+      const mime=head.startsWith('\x89PNG')?'image/png':(head.charCodeAt(0)===255&&head.charCodeAt(1)===216)?'image/jpeg':head.startsWith('GIF8')?'image/gif':(head.slice(0,4)==='RIFF'&&head.slice(8,12)==='WEBP')?'image/webp':'application/octet-stream';
+      const name=String(sp.get('name')||'file').replace(/[\\/\x00-\x1f<>:"|?*]/g,'').trim().slice(0,100)||'file';
+      const img=mime.startsWith('image/'),dim=k=>{const n=parseInt(sp.get(k)||'0',10);return img&&n>0&&n<=10000?n:0};
+      const id=hex(crypto.getRandomValues(new Uint8Array(12))),now=Date.now(),w=dim('w'),h=dim('h');
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO files(id,char_id,name,mime,size,w,h,data,ts) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,me.char,name,mime,size,w,h,b64,now),
+        env.DB.prepare('DELETE FROM files WHERE id NOT IN (SELECT id FROM files ORDER BY ts DESC LIMIT 150)'),
+        env.DB.prepare('DELETE FROM files WHERE ts<? AND id NOT IN (SELECT file_id FROM chat WHERE file_id IS NOT NULL)').bind(now-36e5)]);
+      return J({id,name,mime,size,w,h})}
+    if((mm=p.match(/^\/files\/([a-f0-9]{24})$/))&&m==='GET'){
+      if(!me)return fail(401,'Log in to view files.','session');
+      const f=await env.DB.prepare('SELECT name,mime,size,w,h,data FROM files WHERE id=?').bind(mm[1]).first();
+      return f?J(f):fail(404,'That file is no longer available.')}
+
     // ---------- chat (logged-in members only) ----------
-    if(p==='/chat'){
+    if(p==='/chat'&&m==='GET'){
       if(!me)return fail(401,'Log in to join the chat.','session');
-      if(m==='GET'){const after=parseInt(new URL(req.url).searchParams.get('after')||'0',10)||0;
-        const rs=after>0?await env.DB.prepare('SELECT id,char_id,name,real_name,house,body,ts FROM chat WHERE id>? ORDER BY id LIMIT 200').bind(after).all()
-          :await env.DB.prepare('SELECT * FROM (SELECT id,char_id,name,real_name,house,body,ts FROM chat ORDER BY id DESC LIMIT 150) ORDER BY id').all();
-        return J({messages:rs.results.map(r=>({id:r.id,cid:r.char_id,name:r.name,real:r.real_name,house:r.house,text:r.body,ts:r.ts}))})}
-      if(m==='POST'){const b=await readBody(req)||{},text=String(b.text||'').trim().slice(0,500);if(!text)return fail(400,'Write a message first.');
-        const ch=CHARS[me.char];
-        const r=await env.DB.prepare('INSERT INTO chat(char_id,name,real_name,house,body,ts) VALUES(?,?,?,?,?,?)').bind(me.char,ch[0],me.name,ch[1],text,Date.now()).run();
-        const last=r.meta?.last_row_id;if(last)await env.DB.prepare('DELETE FROM chat WHERE id<=?').bind(last-2000).run();
-        return J({ok:true})}}
+      const sp=new URL(req.url).searchParams,after=parseInt(sp.get('after')||'0',10)||0,since=parseInt(sp.get('since')||'0',10)||0,now=Date.now();
+      const COLS='c.id,c.char_id,c.name,c.real_name,c.house,c.body,c.ts,c.nonce,c.deleted,c.file_id,c.reply_to,f.name AS fname,f.mime AS fmime,f.size AS fsize,f.w AS fw,f.h AS fh,r.name AS rname,r.body AS rbody,r.deleted AS rdel,r.file_id AS rfile';
+      const JOIN='LEFT JOIN files f ON f.id=c.file_id LEFT JOIN chat r ON r.id=c.reply_to';
+      const fresh=after>0?await env.DB.prepare(`SELECT ${COLS} FROM chat c ${JOIN} WHERE c.id>? ORDER BY c.id LIMIT 200`).bind(after).all()
+        :await env.DB.prepare(`SELECT ${COLS} FROM (SELECT * FROM chat ORDER BY id DESC LIMIT 150) c ${JOIN} ORDER BY c.id`).all();
+      const chg=after>0&&since>0?await env.DB.prepare(`SELECT ${COLS} FROM chat c ${JOIN} WHERE c.id<=? AND c.upd>? ORDER BY c.id LIMIT 100`).bind(after,since).all():{results:[]};
+      const all=[...fresh.results,...chg.results],rx={};
+      if(all.length){const ids=all.map(r=>r.id),rr=await env.DB.prepare('SELECT msg_id,emoji,char_id FROM reactions WHERE msg_id>=? AND msg_id<=?').bind(Math.min(...ids),Math.max(...ids)).all();
+        for(const x of rr.results)((rx[x.msg_id]??={})[x.emoji]??=[]).push(x.char_id)}
+      const shape=r=>({id:r.id,cid:r.char_id,name:r.name,real:r.real_name,house:r.house,ts:r.ts,nonce:r.nonce||null,deleted:!!r.deleted,text:r.deleted?'':r.body,
+        file:r.deleted||!r.file_id?null:(r.fname?{id:r.file_id,name:r.fname,mime:r.fmime,size:r.fsize,w:r.fw,h:r.fh}:{id:r.file_id,gone:true}),
+        reply:r.reply_to?{id:r.reply_to,name:r.rname||'',text:r.rdel?'':String(r.rbody||'').slice(0,80),deleted:!!r.rdel||!r.rname,file:!!r.rfile}:null,
+        reactions:r.deleted?{}:(rx[r.id]||{})});
+      return J({messages:fresh.results.map(shape),changed:chg.results.map(shape),now})}
+
+    if(p==='/chat'&&m==='POST'){
+      if(!me)return fail(401,'Log in to join the chat.','session');
+      const b=await readBody(req)||{},text=String(b.text||'').trim().slice(0,500);let fileId=null,replyTo=null;
+      if(b.fileId){fileId=String(b.fileId);
+        if(!await env.DB.prepare('SELECT 1 AS x FROM files WHERE id=? AND char_id=?').bind(fileId,me.char).first())return fail(400,'That upload expired. Attach the file again.');
+        if(await env.DB.prepare('SELECT 1 AS x FROM chat WHERE file_id=?').bind(fileId).first())return fail(400,'That file was already sent.')}
+      if(!text&&!fileId)return fail(400,'Write a message first.');
+      const rid=parseInt(b.replyTo,10);if(rid>0&&await env.DB.prepare('SELECT 1 AS x FROM chat WHERE id=?').bind(rid).first())replyTo=rid;
+      const nonce=/^[a-z0-9]{6,40}$/.test(String(b.nonce||''))?String(b.nonce):null,ch=CHARS[me.char],ts=Date.now();
+      const r=await env.DB.prepare('INSERT INTO chat(char_id,name,real_name,house,body,ts,file_id,reply_to,nonce,deleted,upd) VALUES(?,?,?,?,?,?,?,?,?,0,?)').bind(me.char,ch[0],me.name,ch[1],text,ts,fileId,replyTo,nonce,ts).run();
+      const last=r.meta?.last_row_id;
+      if(last>2000){const cut=last-2000;await env.DB.batch([
+        env.DB.prepare('DELETE FROM files WHERE id IN (SELECT file_id FROM chat WHERE id<=? AND file_id IS NOT NULL)').bind(cut),
+        env.DB.prepare('DELETE FROM reactions WHERE msg_id<=?').bind(cut),env.DB.prepare('DELETE FROM chat WHERE id<=?').bind(cut)])}
+      return J({id:last,ts})}
+
+    if((mm=p.match(/^\/chat\/(\d{1,12})\/react$/))&&m==='POST'){
+      if(!me)return fail(401,'Log in to join the chat.','session');
+      const id=+mm[1],b=await readBody(req)||{};if(!RX.includes(b.emoji))return fail(400,'Unknown reaction.');
+      const row=await env.DB.prepare('SELECT deleted FROM chat WHERE id=?').bind(id).first();if(!row||row.deleted)return fail(404,'That message is gone.');
+      const had=await env.DB.prepare('SELECT 1 AS x FROM reactions WHERE msg_id=? AND char_id=? AND emoji=?').bind(id,me.char,b.emoji).first();
+      await env.DB.batch([had?env.DB.prepare('DELETE FROM reactions WHERE msg_id=? AND char_id=? AND emoji=?').bind(id,me.char,b.emoji)
+        :env.DB.prepare('INSERT INTO reactions(msg_id,char_id,emoji) VALUES(?,?,?)').bind(id,me.char,b.emoji),
+        env.DB.prepare('UPDATE chat SET upd=? WHERE id=?').bind(Date.now(),id)]);
+      return J({ok:true,on:!had})}
+
+    if((mm=p.match(/^\/chat\/(\d{1,12})$/))&&m==='DELETE'){
+      if(!me&&!admin)return fail(401,'Log in first.','session');
+      const id=+mm[1],row=await env.DB.prepare('SELECT char_id,file_id FROM chat WHERE id=?').bind(id).first();if(!row)return J({ok:true});
+      if(!admin&&(!me||row.char_id!==me.char))return fail(403,'You can only delete your own messages.');
+      await env.DB.batch([env.DB.prepare("UPDATE chat SET body='',file_id=NULL,deleted=1,upd=? WHERE id=?").bind(Date.now(),id),
+        env.DB.prepare('DELETE FROM reactions WHERE msg_id=?').bind(id),env.DB.prepare('DELETE FROM files WHERE id=?').bind(row.file_id)]);
+      return J({ok:true})}
 
     return fail(404,'Not found.');
   }catch(e){return fail(500,'Server error. Please try again.')}
