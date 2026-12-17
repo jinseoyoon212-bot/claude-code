@@ -5,6 +5,13 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Shader
+import android.graphics.RectF
+import android.graphics.RadialGradient
+import android.graphics.PixelFormat
+import android.graphics.Paint
+import android.graphics.ColorFilter
+import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -447,4 +454,50 @@ class SampleBackdrop(context: Context, private val dark: Boolean) : View(context
         paint.color = 0xFFFFD60A.toInt()
         c.drawRoundRect(w * 0.12f, h * 0.7f, w * 0.34f, h * 0.88f, 10 * d, 10 * d, paint)
     }
+}
+
+
+/** 시작 페이지 기본 배경: 직접 만든 메시 그라데이션 (밑색 + 빛 번짐 세 개) */
+class MeshBackground(private val base: Int, private val blobs: List<Triple<Float, Float, Int>>) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        canvas.drawColor(base)
+        val r = max(b.width(), b.height()) * 0.75f
+        for ((fx, fy, col) in blobs) {
+            val cx = b.left + b.width() * fx; val cy = b.top + b.height() * fy
+            paint.shader = RadialGradient(cx, cy, r, intArrayOf(col, col and 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+            canvas.drawRect(b, paint)
+        }
+    }
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(cf: ColorFilter?) { paint.colorFilter = cf }
+    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.OPAQUE
+
+    companion object {
+        /** (이름, 어두운 배경인지, 그리기) */
+        val PRESETS: List<Triple<String, Boolean, () -> Drawable>> = listOf(
+            Triple("새벽", false) { MeshBackground(0xFFE9E4F7.toInt(), listOf(Triple(0.1f, 0.05f, 0xFFB9D4FF.toInt()), Triple(0.95f, 0.35f, 0xFFF6C8E4.toInt()), Triple(0.3f, 1f, 0xFFD9CCFF.toInt()))) },
+            Triple("노을", true) { MeshBackground(0xFF3A1C4A.toInt(), listOf(Triple(0.0f, 0.0f, 0xFFFF7A59.toInt()), Triple(1f, 0.45f, 0xFFB5367A.toInt()), Triple(0.2f, 1f, 0xFF2A1D6B.toInt()))) },
+            Triple("바다", true) { MeshBackground(0xFF06294A.toInt(), listOf(Triple(0.9f, 0.0f, 0xFF2AA7C9.toInt()), Triple(0.05f, 0.55f, 0xFF145DA0.toInt()), Triple(0.8f, 1f, 0xFF0B3C5D.toInt()))) },
+            Triple("숲", true) { MeshBackground(0xFF0F2E22.toInt(), listOf(Triple(0.1f, 0.1f, 0xFF3E8E5E.toInt()), Triple(0.95f, 0.6f, 0xFF1C5B45.toInt()), Triple(0.4f, 1f, 0xFF7BAA4C.toInt()))) },
+            Triple("모래", false) { MeshBackground(0xFFF5EBDD.toInt(), listOf(Triple(0.0f, 0.2f, 0xFFF9D9B5.toInt()), Triple(1f, 0.1f, 0xFFF3E3C8.toInt()), Triple(0.6f, 1f, 0xFFE8C9A6.toInt()))) },
+            Triple("밤하늘", true) { MeshBackground(0xFF0B0B1E.toInt(), listOf(Triple(0.85f, 0.1f, 0xFF3B2E7E.toInt()), Triple(0.1f, 0.6f, 0xFF1A2A6C.toInt()), Triple(0.7f, 1f, 0xFF5A2D82.toInt()))) },
+        )
+    }
+}
+
+/** 사진을 가운데 맞춰 꽉 채워 그린다 (센터 크롭) */
+class CropDrawable(private val bmp: Bitmap) : Drawable() {
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        val s = max(b.width() / bmp.width.toFloat(), b.height() / bmp.height.toFloat())
+        val w = bmp.width * s; val h = bmp.height * s
+        val l = b.left + (b.width() - w) / 2f; val t = b.top + (b.height() - h) / 2f
+        canvas.drawBitmap(bmp, null, RectF(l, t, l + w, t + h), paint)
+    }
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(cf: ColorFilter?) { paint.colorFilter = cf }
+    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.OPAQUE
 }

@@ -112,6 +112,7 @@ open class MainActivity : Activity() {
     companion object {
         private const val REQ_FILE = 41
         private const val REQ_PERM = 42
+        private const val REQ_BG = 43
         private const val SSL_ERROR = -1000
         const val EXTRA_NEW_TAB = "glass.newTab"
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
@@ -181,6 +182,12 @@ open class MainActivity : Activity() {
     private lateinit var statusStrip: View
     private lateinit var startPage: ScrollView
     private lateinit var startList: LinearLayout
+    /** 시작 페이지 배경 이미지가 어두운지 (null = 배경 이미지 없음) */
+    private var startBgDark: Boolean? = null
+    private val startInk get() = when (startBgDark) { true -> Color.WHITE; false -> Color.BLACK; null -> pal.label }
+    private val startCard get() = when (startBgDark) { true -> 0x8C1C1C1E.toInt(); false -> 0xB3FFFFFF.toInt(); null -> pal.cell }
+    /** iOS 26 스크롤 가장자리 효과: 떠 있는 바 뒤 내용이 부드럽게 흐려진다 */
+    private lateinit var edgeFade: View
     private lateinit var suggestScroll: ScrollView
     private lateinit var suggestList: LinearLayout
     private lateinit var errorView: LinearLayout
@@ -372,7 +379,10 @@ open class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == REQ_FILE) {
+        if (requestCode == REQ_BG) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) setStartPhoto(uri)
+        } else if (requestCode == REQ_FILE) {
             fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
             fileCallback = null
         } else super.onActivityResult(requestCode, resultCode, data)
@@ -569,8 +579,16 @@ open class MainActivity : Activity() {
             topBar -> pal.startBg
             else -> (if (settings.siteColor) t.themeColor else null) ?: Color.WHITE
         }
-        statusStrip.setBackgroundColor(color)
-        setLightStatusBar(Color.luminance(color) > 0.5f)
+        val onStart = !overviewOpen && t != null && !(editing && userTyped && edit.text.isNotEmpty()) && (editing || t.showStart)
+        val bgDark = startBgDark
+        if (onStart && bgDark != null) {
+            statusStrip.setBackgroundColor(Color.TRANSPARENT)
+            setLightStatusBar(!bgDark)
+        } else {
+            statusStrip.setBackgroundColor(color)
+            setLightStatusBar(Color.luminance(color) > 0.5f)
+        }
+        updateEdgeFade()
     }
 
     // ════════════════════════════════ UI 구성 ════════════════════════════════
@@ -644,12 +662,16 @@ open class MainActivity : Activity() {
         }
         content.addView(readerView, flp(MATCH, MATCH))
 
+        edgeFade = View(this).apply { visibility = View.GONE }
+        content.addView(edgeFade, flp(MATCH, dpi(120), Gravity.BOTTOM))
+
         buildErrorView()
         content.addView(errorView, flp(MATCH, MATCH))
 
         startPage = ScrollView(this).apply { setBackgroundColor(pal.startBg); clipToPadding = false; isVerticalScrollBarEnabled = false; visibility = View.GONE }
         startList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         startPage.addView(startList, flp(MATCH, WRAP))
+        applyStartBackground()
         content.addView(startPage, flp(MATCH, MATCH))
 
         suggestScroll = ScrollView(this).apply { setBackgroundColor(pal.bg); visibility = View.GONE; isVerticalScrollBarEnabled = false }
@@ -1629,6 +1651,7 @@ open class MainActivity : Activity() {
     }
 
     private fun applyBarColors() {
+        updateEdgeFade()
         val c = ColorStateList.valueOf(barLabel)
         toolIcons.values.flatten().forEach { it.imageTintList = c }
         (cancelBtn.getChildAt(0) as? ImageView)?.imageTintList = c
@@ -2189,58 +2212,90 @@ open class MainActivity : Activity() {
             })
             startList.addView(card, llp(MATCH, WRAP).apply { leftMargin = dpi(16); rightMargin = dpi(16); topMargin = dpi(8) })
         }
-        startSection("즐겨찾기", store.favorites, favorites = true, animate = animate)
+        if (settings.startShown("favorites")) startSection("즐겨찾기", store.favorites, favorites = true, animate = animate)
         if (!isPrivate) {
             val freq = store.frequent(8)
-            if (freq.isNotEmpty()) startSection("자주 방문한 사이트", freq, favorites = false, animate = animate)
-            if (settings.preventTracking) privacyCard()
+            if (freq.isNotEmpty() && settings.startShown("frequent")) startSection("자주 방문한 사이트", freq, favorites = false, animate = animate)
+            if (settings.preventTracking && settings.startShown("privacy")) privacyCard()
             val unread = store.reading.filter { !it.read }.take(3)
-            if (unread.isNotEmpty()) {
-                sectionTitle("읽기 목록")
+            if (unread.isNotEmpty() && settings.startShown("reading")) {
+                sectionTitle("읽기 목록", "모두 보기") { openLibrary(1) }
                 startList.addView(groupBox(unread.mapIndexed { i, r ->
                     siteRow(r.title, r.url, i > 0) { store.markRead(r.url); navigate(r.url) }
-                }))
+                }, startCard))
             }
         }
-        if (closedTabs.isNotEmpty()) {
+        if (closedTabs.isNotEmpty() && settings.startShown("closed")) {
             sectionTitle("최근 닫은 탭")
             startList.addView(groupBox(closedTabs.takeLast(3).reversed().mapIndexed { i, s ->
                 siteRow(s.title, s.url, i > 0) { closedTabs.remove(s); navigate(s.url) }
-            }))
+            }, startCard))
         }
+        // Safari 시작 페이지 맨 아래의 '편집' 캡슐 버튼
+        startList.addView(TextView(this).apply {
+            text = "편집"; sp(16f, medium = true); setTextColor(startInk); gravity = Gravity.CENTER
+            background = ripple(pal.ripple, null, roundRect(if (startBgDark == null) pal.fill else startCard, dp(22)))
+            setPadding(dpi(26), 0, dpi(26), 0)
+            setOnClickListener { openStartEditor() }
+            pressable(0.94f)
+        }, llp(WRAP, dpi(44)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dpi(30); bottomMargin = dpi(10) })
     }
 
-    private fun sectionTitle(text: String) = startList.addView(TextView(this).apply {
-        this.text = text; sp(22f, bold = true); setTextColor(pal.label)
-        setPadding(dpi(20), dpi(22), dpi(20), dpi(12))
-    })
+    private fun sectionTitle(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM
+            setPadding(dpi(20), dpi(22), dpi(20), dpi(12))
+        }
+        row.addView(TextView(this).apply {
+            this.text = text; sp(22f, bold = true); setTextColor(startInk)
+            if (startBgDark == true) setShadowLayer(dp(6), 0f, dp(1), 0x59000000)
+        }, llp(0, WRAP, 1f))
+        if (action != null) row.addView(TextView(this).apply {
+            this.text = action; sp(16f); setTextColor(if (startBgDark == true) Color.WHITE else pal.blue)
+            setPadding(dpi(8), dpi(4), 0, dpi(3))
+            setOnClickListener { onAction?.invoke() }
+        })
+        startList.addView(row, llp(MATCH, WRAP))
+    }
 
     private fun privacyCard() {
         sectionTitle("개인 정보 보호 리포트")
         val n = settings.blockedTotal + blockedSession.get()
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = roundRect(pal.cell, dp(14)); setPadding(dpi(16), dpi(14), dpi(16), dpi(14))
+            background = ripple(pal.ripple, null, roundRect(startCard, dp(24))); setPadding(dpi(16), dpi(16), dpi(16), dpi(16))
+            setOnClickListener {
+                showAlert("개인 정보 보호 리포트", if (n > 0) "Glass가 지금까지 알려진 추적기 ${n}개를 차단했습니다." else "아직 차단한 추적기가 없습니다.", listOf(ABtn("확인")))
+            }
         }
-        card.addView(icon(R.drawable.ic_shield, pal.label, dpi(30)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(14) })
+        // Safari처럼 방패 + 큰 숫자
+        card.addView(icon(R.drawable.ic_shield, startInk, dpi(26)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(8) })
+        if (n > 0) card.addView(TextView(this).apply {
+            text = "$n"; sp(28f, bold = true); setTextColor(startInk); setPadding(0, 0, dpi(14), 0)
+        }) else (card.getChildAt(0).layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(14)
         card.addView(TextView(this).apply {
-            text = if (n > 0) "Glass가 지금까지 ${n}개의 추적기가 사용자를 프로파일링하지 못하도록 차단했습니다."
-                   else "Glass는 알려진 추적기가 웹 사이트 간에 사용자를 추적하지 못하도록 차단합니다."
-            sp(14f); setTextColor(pal.label); setLineSpacing(0f, 1.1f)
+            text = if (n > 0) "지금까지 Glass가 ${n}개의 추적기가 사용자를 프로파일링하지 못하도록 방지했습니다."
+                   else "Glass는 알려진 추적기가 웹 사이트 간에 사용자를 추적하지 못하도록 방지합니다."
+            sp(14f); setTextColor(startInk); setLineSpacing(0f, 1.1f)
         }, llp(0, WRAP, 1f))
         startList.addView(card, llp(MATCH, WRAP).apply { leftMargin = dpi(16); rightMargin = dpi(16) })
     }
 
-    private fun startSection(title: String, sites: List<Store.Site>, favorites: Boolean, animate: Boolean) {
-        sectionTitle(title)
+    private fun startSection(title: String, all: List<Store.Site>, favorites: Boolean, animate: Boolean) {
+        val w = if (root.width > 0) root.width else resources.displayMetrics.widthPixels
+        val cols = if (w > dpi(600)) 6 else 4
+        // Safari: 두 줄까지만 보이고 머리글 오른쪽 '더 보기' / '간략히'
+        val more = favorites && all.size > cols * 2
+        if (more) sectionTitle(title, if (settings.favExpanded) "간략히" else "더 보기") {
+            settings.favExpanded = !settings.favExpanded; renderStartPage(false)
+        } else sectionTitle(title)
+        val sites = if (more && !settings.favExpanded) all.take(cols * 2) else all
         if (sites.isEmpty()) {
             startList.addView(TextView(this).apply {
-                text = "즐겨찾기가 없습니다"; sp(15f); setTextColor(pal.label2); setPadding(dpi(20), 0, dpi(20), dpi(10))
+                text = "즐겨찾기가 없습니다"; sp(15f); setTextColor(if (startBgDark == null) pal.label2 else startInk); setPadding(dpi(20), 0, dpi(20), dpi(10))
             })
             return
         }
-        val w = if (root.width > 0) root.width else resources.displayMetrics.widthPixels
-        val cols = if (w > dpi(600)) 6 else 4
         val tile = dpi(64)
         var n = 0
         sites.chunked(cols).forEach { chunk ->
@@ -2267,7 +2322,8 @@ open class MainActivity : Activity() {
                 val icon = siteIcon(this, pal, s.url, s.title, tile, dp(15)).apply { elevation = if (pal.dark) 0f else dp(1.5f) }
                 cell.addView(icon, llp(tile, tile))
                 cell.addView(TextView(this).apply {
-                    text = s.title.ifBlank { hostOf(s.url) }; sp(12f); setTextColor(pal.label)
+                    text = s.title.ifBlank { hostOf(s.url) }; sp(12f); setTextColor(startInk)
+                    if (startBgDark == true) setShadowLayer(dp(4), 0f, dp(1), 0x66000000)
                     maxLines = 2; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(dpi(2), dpi(7), dpi(2), 0)
                 }, llp(MATCH, WRAP))
@@ -2281,6 +2337,132 @@ open class MainActivity : Activity() {
             repeat(cols - chunk.size) { row.addView(View(this), llp(0, 1, 1f)) }
             startList.addView(row, llp(MATCH, WRAP))
         }
+    }
+
+    // ════════════════════════════════ 시작 페이지 배경 · 사용자화 ════════════════════════════════
+
+    private val startPhotoFile get() = java.io.File(filesDir, "start_bg.jpg")
+
+    private fun applyStartBackground() {
+        val id = settings.startBgImage
+        val presets = MeshBackground.PRESETS
+        when {
+            id in 1..presets.size -> {
+                startPage.background = presets[id - 1].third()
+                startBgDark = presets[id - 1].second
+            }
+            id == -1 && startPhotoFile.exists() -> {
+                val bmp = runCatching { android.graphics.BitmapFactory.decodeFile(startPhotoFile.path) }.getOrNull()
+                if (bmp == null) { startPage.setBackgroundColor(pal.startBg); startBgDark = null }
+                else {
+                    startPage.background = CropDrawable(bmp)
+                    val px = Bitmap.createScaledBitmap(bmp, 1, 1, true).getPixel(0, 0)
+                    startBgDark = Color.luminance(px) < 0.5f
+                }
+            }
+            else -> { startPage.setBackgroundColor(pal.startBg); startBgDark = null }
+        }
+    }
+
+    private fun setStartPhoto(uri: Uri) {
+        Thread {
+            val ok = runCatching {
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                var sample = 1
+                while (max(o.outWidth, o.outHeight) / (sample * 2) >= 1600) sample *= 2
+                val bmp = contentResolver.openInputStream(uri)!!.use {
+                    android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+                }!!
+                java.io.FileOutputStream(startPhotoFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+            }.isSuccess
+            main.post {
+                if (!ok) { toast("사진을 불러올 수 없습니다"); return@post }
+                settings.startBgImage = -1
+                refreshStart()
+            }
+        }.start()
+    }
+
+    private fun refreshStart() {
+        applyStartBackground()
+        renderStartPage(false)
+        applyStatusColor()
+        startEditorRender?.invoke()
+    }
+
+    private var startEditorRender: (() -> Unit)? = null
+
+    /** Safari '시작 페이지 사용자화': 구획 켜기/끄기 + 배경 이미지 */
+    internal fun openStartEditor() {
+        val s = openSheet("시작 페이지 사용자화")
+        lateinit var render: () -> Unit
+        render = {
+            val y = s.scroll.scrollY
+            val b = s.body
+            b.removeAllViews()
+            fun sec(id: String, label: String, iconRes: Int): View {
+                val row = switchRow(label, settings.startShown(id)) { settings.setStartShown(id, it); renderStartPage(false) } as LinearLayout
+                row.addView(icon(iconRes, pal.label, dpi(20)).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dpi(14) }, 0)
+                return row
+            }
+            settingsGroup(b, null, null,
+                sec("favorites", "즐겨찾기", R.drawable.ic_star),
+                sec("frequent", "자주 방문한 사이트", R.drawable.ic_clock),
+                sec("privacy", "개인 정보 보호 리포트", R.drawable.ic_shield),
+                sec("reading", "읽기 목록", R.drawable.ic_glasses),
+                sec("closed", "최근 닫은 탭", R.drawable.ic_tabs))
+            settingsGroup(b, null, null,
+                switchRow("배경 이미지", settings.startBgImage != 0) { on ->
+                    settings.startBgImage = if (on) 1 else 0; refreshStart()
+                })
+            if (settings.startBgImage != 0) {
+                val grid = android.widget.GridLayout(this).apply { columnCount = 4; setPadding(dpi(12), dpi(14), dpi(12), dpi(4)) }
+                val cw = ((if (root.width > 0) root.width else resources.displayMetrics.widthPixels) - dpi(24)) / 4
+                fun tile(sel: Boolean, bg: android.graphics.drawable.Drawable, onClick: () -> Unit, content: View? = null) = FrameLayout(this).apply {
+                    val inner = FrameLayout(context).apply {
+                        background = bg; outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(12)) }
+                        }; clipToOutline = true
+                        if (content != null) addView(content, content.layoutParams ?: flp(MATCH, MATCH))
+                    }
+                    addView(inner, flp(MATCH, MATCH).apply { setMargins(dpi(4), dpi(4), dpi(4), dpi(4)) })
+                    if (sel) foreground = GradientDrawable().apply { setStroke(dpi(3), pal.blue); cornerRadius = dp(15) }
+                    setOnClickListener { haptic(); onClick() }
+                    pressable(0.94f)
+                    layoutParams = android.widget.GridLayout.LayoutParams().apply { width = cw; height = (cw * 1.35f).toInt() }
+                }
+                grid.addView(tile(false, roundRect(pal.fill, dp(12)), {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), REQ_BG)
+                }, icon(R.drawable.ic_plus, pal.label2, dpi(26)).apply { layoutParams = flp(dpi(26), dpi(26), Gravity.CENTER) }))
+                if (startPhotoFile.exists()) {
+                    val bmp = runCatching { android.graphics.BitmapFactory.decodeFile(startPhotoFile.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }) }.getOrNull()
+                    if (bmp != null) grid.addView(tile(settings.startBgImage == -1, CropDrawable(bmp), { settings.startBgImage = -1; refreshStart() }))
+                }
+                MeshBackground.PRESETS.forEachIndexed { i, p ->
+                    grid.addView(tile(settings.startBgImage == i + 1, p.third(), { settings.startBgImage = i + 1; refreshStart() }))
+                }
+                b.addView(grid, llp(MATCH, WRAP))
+            }
+            s.scroll.post { s.scroll.scrollTo(0, y) }
+        }
+        startEditorRender = render
+        render()
+    }
+
+    /** iOS 26 스크롤 가장자리 효과: 아래쪽 떠 있는 바 뒤 웹 페이지를 바 톤 색으로 부드럽게 덮는다 */
+    private fun updateEdgeFade() {
+        if (!::edgeFade.isInitialized) return
+        val t = active
+        val show = t != null && !t.showStart && !topBar && !overviewOpen && t.errorCode == null
+        edgeFade.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) return
+        val base = if (barDark) 0x000000 else 0xFFFFFF
+        edgeFade.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(base, (0x14 shl 24) or base, (0x47 shl 24) or base, (0x80 shl 24) or base))
+        val h = navBottom + dpi(84) + (if (classic) dpi(58) else 0)
+        if (edgeFade.layoutParams.height != h) { edgeFade.layoutParams.height = h; edgeFade.requestLayout() }
     }
 
     // ════════════════════════════════ 읽기 도구 · 듣기 · 번역 ════════════════════════════════
@@ -2555,6 +2737,7 @@ open class MainActivity : Activity() {
     private fun dismissSheet() {
         val l = sheetLayer ?: return
         sheetLayer = null
+        startEditorRender = null
         l.isClickable = false
         val dim = l.getChildAt(0)
         val panel = l.getChildAt(1)
@@ -2988,9 +3171,9 @@ open class MainActivity : Activity() {
         this.text = text; sp(16f); setTextColor(pal.label2); gravity = Gravity.CENTER; setPadding(0, dpi(80), 0, 0)
     }
 
-    private fun groupBox(rows: List<View>) = LinearLayout(this).apply {
+    private fun groupBox(rows: List<View>, color: Int = pal.cell) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = roundRect(pal.cell, dp(24))
+        background = roundRect(color, dp(24))
         outlineProvider = ViewOutlineProvider.BACKGROUND
         clipToOutline = true
         rows.forEach { addView(it) }

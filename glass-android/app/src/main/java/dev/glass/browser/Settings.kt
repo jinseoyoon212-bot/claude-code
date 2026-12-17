@@ -57,6 +57,14 @@ class Settings(ctx: Context) {
     var readerFont: Int get() = p.getInt("readerFont", 0); set(v) = p.edit().putInt("readerFont", v).apply()
     var readerSize: Int get() = p.getInt("readerSize", 100); set(v) = p.edit().putInt("readerSize", v).apply()
 
+    // ── 시작 페이지 ──
+    /** 시작 페이지에 보일 구획 (Safari 시작 페이지 사용자화) */
+    fun startShown(section: String) = b("start_$section", true)
+    fun setStartShown(section: String, v: Boolean) = setB("start_$section", v)
+    /** 배경 이미지: 0 없음, 1..n 기본 배경, -1 사용자 사진 */
+    var startBgImage: Int get() = p.getInt("startBgImage", 0); set(v) = p.edit().putInt("startBgImage", v).apply()
+    var favExpanded: Boolean get() = b("favExpanded", false); set(v) = setB("favExpanded", v)
+
     // ── 툴바 ──
     /** 0 = 간결 (주소창 양옆에 버튼), 1 = 클래식 (주소창 + 아래 별도 툴바) */
     var barStyle: Int get() = p.getInt("barStyle", 0); set(v) = p.edit().putInt("barStyle", v).apply()

@@ -116,6 +116,23 @@ class ScreenshotTest {
         a.setTopBar(false)
     }
 
+    /** 시작 페이지 사용자화 + 배경 이미지 */
+    @Test fun startBg() = runStartBg("")
+
+    @Test @Config(qualifiers = "+night") fun startBgDark() = runStartBg("dark_")
+
+    private fun runStartBg(p: String) {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glass_settings", 0)
+        prefs.edit().putInt("startBgImage", 2).commit()
+        val a = launch()
+        a.stopEditing(); shot(a, "${p}37_start_bg")
+        a.openStartEditor(); shot(a, "${p}38_start_editor")
+        a.onBackPressed(); settle()
+        prefs.edit().putInt("startBgImage", 1).commit()
+        val b = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        settle(); b.stopEditing(); shot(b, "${p}39_start_bg_light")
+    }
+
     @Test fun private_() {
         seedHistory()
         val a = Robolectric.buildActivity(PrivateActivity::class.java).setup().get()
