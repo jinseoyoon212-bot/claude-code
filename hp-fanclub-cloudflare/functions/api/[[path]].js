@@ -59,12 +59,12 @@ export async function onRequest({request:req,env,params}){
     if(p==='/board'&&m==='GET'){
       const [mt,kv,ct,ac,mb]=await env.DB.batch([
         env.DB.prepare('SELECT id,title,day,hhmm,place,details,color FROM meetings ORDER BY day,hhmm'),
-        env.DB.prepare("SELECT v FROM kv WHERE k='rules'"),
+        env.DB.prepare("SELECT k,v FROM kv WHERE k IN ('rules','notice')"),
         env.DB.prepare('SELECT char_id,member FROM cast_roles'),
         env.DB.prepare('SELECT char_id FROM accounts'),
         env.DB.prepare('SELECT name,score,ts FROM members ORDER BY ts LIMIT 500')]);
-      let rules=[];try{rules=JSON.parse(kv.results[0]?.v||'[]')}catch{}
-      return J({meetings:mt.results.map(r=>({id:r.id,title:r.title,date:r.day,time:r.hhmm,place:r.place,desc:r.details,color:r.color})),rules,
+      let rules=[],notice='';for(const r of kv.results){if(r.k==='rules'){try{rules=JSON.parse(r.v||'[]')}catch{}}else if(r.k==='notice')notice=r.v||''}
+      return J({notice,meetings:mt.results.map(r=>({id:r.id,title:r.title,date:r.day,time:r.hhmm,place:r.place,desc:r.details,color:r.color})),rules,
         cast:Object.fromEntries(ct.results.map(r=>[r.char_id,r.member])),claimed:ac.results.map(r=>r.char_id),members:mb.results})}
 
     if(p==='/me'&&m==='GET')return J({member:await memberOf(env,req),admin:await isAdmin(env,req)});
@@ -121,6 +121,10 @@ export async function onRequest({request:req,env,params}){
         if(!exists&&cnt.n>=300)return fail(400,'Too many meetings. Delete old ones first.');
         await env.DB.prepare('INSERT OR REPLACE INTO meetings(id,title,day,hhmm,place,details,color) VALUES(?,?,?,?,?,?,?)')
           .bind(mm[1],t,b.date,b.time||'00:00',pl,d,COLORS.includes(b.color)?b.color:'Yellow').run();return J({ok:true})}}
+    if(p==='/notice'&&m==='PUT'){const bad=needAdmin();if(bad)return bad;
+      const b=await readBody(req)||{};const t=String(b.text??'').trim().slice(0,500);
+      if(t)await env.DB.prepare("INSERT OR REPLACE INTO kv(k,v) VALUES('notice',?)").bind(t).run();
+      else await env.DB.prepare("DELETE FROM kv WHERE k='notice'").run();return J({ok:true})}
     if(p==='/rules'&&m==='PUT'){const bad=needAdmin();if(bad)return bad;
       const b=await readBody(req)||{};if(!Array.isArray(b.items))return fail(400,'Invalid rules.');
       const items=b.items.map(x=>String(x).trim().slice(0,200)).filter(Boolean).slice(0,30);

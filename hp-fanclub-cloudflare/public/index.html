@@ -289,10 +289,19 @@ dialog[open]::backdrop{animation:fadein .22s ease-out}
 .tobottom:not([hidden]){animation:popin .2s cubic-bezier(.22,.9,.28,1.2)}
 .feed{scroll-behavior:auto}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+/* announcement */
+.notice{display:flex;align-items:flex-start;gap:10px;margin:8px 4px 4px;padding:12px 14px;border-radius:12px;background:#fff3b0;color:#2b2200;border:2px solid #e0b800;box-shadow:0 3px 10px rgba(0,0,0,.12);font-weight:800;animation:chipin .35s cubic-bezier(.22,.9,.28,1)}
+.notice p{margin:0;flex:1;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.4}
+.notice .n-edit{display:none;border:0;border-radius:8px;padding:4px 10px;background:#2b2200;color:#fff3b0;font:inherit;cursor:pointer}
+.is-admin .notice .n-edit{display:block}
+.n-add{display:none;margin:8px 4px 0;border:2px dashed currentColor;background:none;color:inherit;border-radius:10px;padding:6px 12px;font:inherit;font-weight:800;cursor:pointer;opacity:.8}
+.is-admin .n-add:not([hidden]){display:inline-block}
 </style>
 </head>
 <body>
 <div class="wrap">
+  <div class="notice" id="notice" role="status" hidden><span class="n-ico" aria-hidden="true">📣</span><p id="noticeTxt"></p><button class="n-edit adminonly" id="noticeEdit" type="button">Edit</button></div>
+  <button class="n-add adminonly" id="noticeAdd" type="button" hidden>📣 Post an announcement</button>
   <header class="top">
     <h1><span class="brand" role="img" aria-label="Harry Potter Fan Club"></span></h1>
     <nav class="tabs" role="tablist" aria-label="Sections">
@@ -507,10 +516,17 @@ function drawChars(){
  fillCharSelect()}
 $('#filters').addEventListener('click',e=>{const b=e.target.closest('button');if(b){filt=b.dataset.h;drawChars()}});
 
+/* ---------- announcement ---------- */
+let notice='';
+function drawNotice(){$('#notice').hidden=!notice;$('#noticeTxt').textContent=notice;$('#noticeAdd').hidden=!!notice}
+function editNotice(){openDlg('Announcement (shown to everyone)',[{k:'t',label:'Message — leave empty to remove it',type:'textarea',value:notice}],async()=>{const t=dlgVal('t').slice(0,500);
+  await api('PUT','/notice',{text:t});notice=t;drawNotice();lastBoard='';toast(notice?'Announcement posted.':'Announcement removed.')})}
+$('#noticeEdit').addEventListener('click',editNotice);$('#noticeAdd').addEventListener('click',editNotice);
+
 /* ---------- loading + roles ---------- */
 async function loadBoard(force){
  try{const raw=await api('GET','/board'),j=JSON.stringify(raw);loaded=true;applyRole();if(j===lastBoard&&!force)return;lastBoard=j;
-  meetings=raw.meetings;rules=raw.rules;castMap=raw.cast;claimed=new Set(raw.claimed);membersList=raw.members;
+  meetings=raw.meetings;rules=raw.rules;notice=raw.notice||'';drawNotice();castMap=raw.cast;claimed=new Set(raw.claimed);membersList=raw.members;
   drawNotes();tick();drawRules();drawChars();drawMembers(membersList);showRoom()}
  catch(e){if(!loaded){$('#notes').innerHTML='<p class="sample">Could not load the board. Check your connection and reload.</p>'}else $('#editNote').textContent='Can\'t reach the server — showing the last loaded data.'}}
 async function syncMe(){
