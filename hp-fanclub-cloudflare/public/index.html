@@ -257,6 +257,7 @@ form.cform{display:flex;align-items:flex-end;gap:6px}
 .lb img{max-width:94vw;max-height:90vh;border-radius:8px}
 .hint-small{font-size:13px;color:var(--soft);margin:6px 4px 0}
 .brand{display:block;width:clamp(180px,32vw,320px);aspect-ratio:900/422;background:var(--ink);-webkit-mask:url(logo.png) center/contain no-repeat;mask:url(logo.png) center/contain no-repeat}
+.cert-logo{display:block;margin:0 auto 10px;width:min(250px,62%);aspect-ratio:900/422;background:#1b1b1b;-webkit-mask:url(logo.png) center/contain no-repeat;mask:url(logo.png) center/contain no-repeat}
 .legal{text-align:center;font-size:13px;color:var(--soft);margin:14px 12px 4px}
 </style>
 </head>
@@ -609,7 +610,7 @@ async function finish(){
    return `<li>${q[1]}<br>${ok?`<span class="ok">✓ ${q[2][a]}</span>`:`<span class="no">✗ ${q[2][a]}</span> — correct: <b>${q[2][key[k]]}</b>`}</li>`}).join('')}</ol>`
   :`<p>Questions to revisit (correct answers are only shown after you pass):</p><ol>${r.missed.map(k=>`<li value="${k+1}">${Q[k][1]}</li>`).join('')}</ol>`;
  $('#testDone').innerHTML=`<div class="cert" id="cert">
-  <svg width="96" height="96" viewBox="0 0 120 120" aria-label="HPFT logo">${LOGO}</svg>
+  <span class="cert-logo" role="img" aria-label="Harry Potter Fan Club"></span>
   <div class="k">Harry Potter Fan Test</div><div class="sub">Certificate of Examination · HPFT</div>
   <div class="sub" style="margin-top:16px">This certifies that</div>
   <div class="nm">${esc(exam.name)}</div>
