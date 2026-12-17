@@ -300,6 +300,13 @@ dialog[open]::backdrop{animation:fadein .22s ease-out}
 .mv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
 .mv-card{--c:#7a1f2b;position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;min-height:190px;padding:16px;text-align:left;border:2px solid var(--ink);border-radius:14px 14px 14px 4px;color:#fff;font:inherit;overflow:hidden;background:linear-gradient(160deg,var(--c),#0d0f14 135%);transition:transform .2s cubic-bezier(.22,.9,.28,1),box-shadow .2s}
 .mv-card:hover{transform:translateY(-4px) rotate(-.6deg);box-shadow:0 10px 22px rgba(0,0,0,.28)}
+.mv-card{aspect-ratio:4/3;min-height:0}
+.mv-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 25%;z-index:0}
+.mv-card .shade{position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.85) 0%,rgba(0,0,0,.25) 55%,rgba(0,0,0,0) 100%);z-index:1}
+.mv-card>b,.mv-card>small,.mv-card>i,.mv-card .no{position:relative;z-index:2}
+.mv-card .no{position:absolute;text-shadow:0 2px 8px rgba(0,0,0,.6)}
+.mv-card:hover .mv-img{transform:scale(1.05)}.mv-img{transition:transform .35s cubic-bezier(.22,.9,.28,1)}
+.mv-pic{display:block;width:100%;max-height:230px;object-fit:cover;object-position:center 25%;border-radius:10px;margin-bottom:12px}
 .mv-card .no{position:absolute;top:6px;right:12px;font-size:64px;font-weight:800;line-height:1;opacity:.28}
 .mv-card b{font-size:20px;line-height:1.2;font-weight:800}.mv-card small{opacity:.85;font-weight:700}.mv-card i{font-style:normal;opacity:.8;font-size:13px}
 #mv{width:min(560px,calc(100vw - 24px))}
@@ -414,7 +421,7 @@ dialog[open]::backdrop{animation:fadein .22s ease-out}
     <section id="movies" class="view" role="tabpanel" aria-labelledby="t-movies" hidden>
       <div class="sec"><h2>The 8 films</h2><p class="sample" style="margin:0 0 14px">Tap a film for the story and where to watch it.</p>
       <div class="mv-grid" id="mvGrid"></div>
-      <p class="sample">Links open Prime Video and Coupang Play in a new tab. Whether a film is included in your plan or needs rent/purchase depends on your country and subscription.</p></div>
+      <p class="sample">Posters are © their respective owners (shown from Wikipedia). Links open Prime Video and Coupang Play in a new tab. Whether a film is included in your plan or needs rent/purchase depends on your country and subscription.</p></div>
     </section>
 
     <section id="test" class="view" role="tabpanel" aria-labelledby="t-test" hidden>
@@ -730,36 +737,36 @@ $('#logout').addEventListener('click',async()=>{try{await api('POST','/logout',{
  tok.m=null;store.set('hp.mt',null);me=null;resetFeed();applyRole();showRoom()});
 
 /* ---------- movies ---------- */
-const CP='https://www.coupangplay.com/',PV='https://www.primevideo.com/detail/';
+const IMG='https://upload.wikimedia.org/wikipedia/en/',CP='https://www.coupangplay.com/',PV='https://www.primevideo.com/detail/';
 const MOVIES=[
- {n:1,t:"Harry Potter and the Sorcerer's Stone",ko:'해리 포터와 마법사의 돌',y:2001,d:'Chris Columbus',c:'#9b1c2c',
+ {n:1,img:'7/7a/Harry_Potter_and_the_Philosopher%27s_Stone_banner.jpg',t:"Harry Potter and the Sorcerer's Stone",ko:'해리 포터와 마법사의 돌',y:2001,d:'Chris Columbus',c:'#9b1c2c',
   s:"On his eleventh birthday, an unloved boy under the stairs learns he is a wizard. At Hogwarts he finds his first real friends, a three-headed dog guarding a secret, and the Philosopher's Stone that someone is desperate to steal.",
   p:PV+'0N8WYH0W6L7Q0ODHGQCHMMRH4R',c2:CP+'en/content/9b26a526-443f-4376-a85f-52037f8e7ffc'},
- {n:2,t:'Harry Potter and the Chamber of Secrets',ko:'해리 포터와 비밀의 방',y:2002,d:'Chris Columbus',c:'#1f6b3a',
+ {n:2,img:'c/c0/Harry_Potter_and_the_Chamber_of_Secrets_movie.jpg',t:'Harry Potter and the Chamber of Secrets',ko:'해리 포터와 비밀의 방',y:2002,d:'Chris Columbus',c:'#1f6b3a',
   s:'Strange whispers, petrified students and a message written in blood: the Chamber of Secrets has been opened again. Harry must find out who is behind it before Hogwarts is forced to close.',
   p:PV+'0R9T1YYWU54G4KKG8BIWWK2STE',c2:CP+'content/e3a770bc-c40f-4637-90d7-188412a3ae76'},
- {n:3,t:'Harry Potter and the Prisoner of Azkaban',ko:'해리 포터와 아즈카반의 죄수',y:2004,d:'Alfonso Cuarón',c:'#2f4a7d',
+ {n:3,img:'1/18/Harry_Potter_and_the_Prisoner_of_Azkaban_film_poster.jpg',t:'Harry Potter and the Prisoner of Azkaban',ko:'해리 포터와 아즈카반의 죄수',y:2004,d:'Alfonso Cuarón',c:'#2f4a7d',
   s:'Sirius Black, the notorious prisoner who escaped Azkaban, is said to be hunting Harry. With Dementors at the gates and a secret about his parents closing in, his third year turns dark.',
   p:PV+'0O76EJ1MXDUQDTJV8IF40WA49C',c2:CP+'content/e9916716-8d5b-4e27-a076-cc14d2ba4fa9'},
- {n:4,t:'Harry Potter and the Goblet of Fire',ko:'해리 포터와 불의 잔',y:2005,d:'Mike Newell',c:'#b5651d',
+ {n:4,img:'c/c9/Harry_Potter_and_the_Goblet_of_Fire_Poster.jpg',t:'Harry Potter and the Goblet of Fire',ko:'해리 포터와 불의 잔',y:2005,d:'Mike Newell',c:'#b5651d',
   s:'Harry is mysteriously chosen as a fourth champion in the dangerous Triwizard Tournament. Dragons, merfolk and a maze stand in his way, and something far darker is waiting at the end.',
   p:PV+'0U8DDDTTE7YEBHTSN7OYXN0BWR',c2:CP+'en/content/918de384-1961-4b86-837c-775f49d12c27'},
- {n:5,t:'Harry Potter and the Order of the Phoenix',ko:'해리 포터와 불사조 기사단',y:2007,d:'David Yates',c:'#6a2c70',
+ {n:5,img:'e/e7/Harry_Potter_and_the_Order_of_the_Phoenix_poster.jpg',t:'Harry Potter and the Order of the Phoenix',ko:'해리 포터와 불사조 기사단',y:2007,d:'David Yates',c:'#6a2c70',
   s:'The Ministry refuses to believe Voldemort has returned, and a new teacher, Dolores Umbridge, takes over Hogwarts. Harry teaches his friends to defend themselves and joins the secret Order of the Phoenix.',
   p:PV+'0TR4UU8NVQI5MTFWI8EDNP6JE9',c2:CP+'content/ab6ef342-30d1-43db-adeb-84bf8dbe9d6f'},
- {n:6,t:'Harry Potter and the Half-Blood Prince',ko:'해리 포터와 혼혈 왕자',y:2009,d:'David Yates',c:'#2c6e73',
+ {n:6,img:'3/3f/Harry_Potter_and_the_Half-Blood_Prince_poster.jpg',t:'Harry Potter and the Half-Blood Prince',ko:'해리 포터와 혼혈 왕자',y:2009,d:'David Yates',c:'#2c6e73',
   s:"Dumbledore shows Harry Voldemort's past through memories while a battered old potions book gives Harry an edge. Meanwhile Draco Malfoy is hiding a dangerous mission inside the castle.",
   p:PV+'Harry-Potter-and-the-Half-Blood-Prince/0TZVVH2RSQD0SA85R3EFS7R3V6',c2:CP+'content/fa141d9b-2d4e-4019-8951-79824bc7c140'},
- {n:7,t:'Harry Potter and the Deathly Hallows – Part 1',ko:'해리 포터와 죽음의 성물 1부',y:2010,d:'David Yates',c:'#4a4f57',
+ {n:7,img:'2/2d/Harry_Potter_and_the_Deathly_Hallows_%E2%80%93_Part_1.jpg',t:'Harry Potter and the Deathly Hallows – Part 1',ko:'해리 포터와 죽음의 성물 1부',y:2010,d:'David Yates',c:'#4a4f57',
   s:'Hogwarts is no longer safe. Harry, Ron and Hermione go on the run to hunt down and destroy the Horcruxes that keep Voldemort alive, and a legend of three magical objects begins to matter.',
   p:PV+'0N4SXOJTJ2MHYF5FP83P84G7RL',c2:CP+'content/f96e7fd4-1dd3-4518-837d-ca0ed982fb67'},
- {n:8,t:'Harry Potter and the Deathly Hallows – Part 2',ko:'해리 포터와 죽음의 성물 2부',y:2011,d:'David Yates',c:'#8a3b12',
+ {n:8,img:'d/df/Harry_Potter_and_the_Deathly_Hallows_%E2%80%93_Part_2.jpg',t:'Harry Potter and the Deathly Hallows – Part 2',ko:'해리 포터와 죽음의 성물 2부',y:2011,d:'David Yates',c:'#8a3b12',
   s:'The final battle for Hogwarts begins. Harry races to find the last Horcruxes and face Voldemort, and long-kept secrets are revealed as friends and enemies fight for the school.',
   p:PV+'0K34FKPLFE01DV0I8HITAS2MD7',c2:CP+'content/6dd4da5f-f27e-4688-bd55-0bae979371b3'}];
-$('#mvGrid').innerHTML=MOVIES.map((m,i)=>`<button class="mv-card" type="button" data-i="${i}" style="--c:${m.c}"><span class="no" aria-hidden="true">${m.n}</span><b>${esc(m.t.replace('Harry Potter and the ','').replace('Harry Potter and ',''))}</b><small>${m.y}</small><i>${esc(m.ko)}</i></button>`).join('');
+$('#mvGrid').innerHTML=MOVIES.map((m,i)=>`<button class="mv-card" type="button" data-i="${i}" style="--c:${m.c}"><img class="mv-img" src="${IMG+m.img}" alt="${esc(m.t)} poster" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"><span class="shade"></span><span class="no" aria-hidden="true">${m.n}</span><b>${esc(m.t.replace('Harry Potter and the ','').replace('Harry Potter and ',''))}</b><small>${m.y}</small><i>${esc(m.ko)}</i></button>`).join('');
 const mvDlg=document.createElement('dialog');mvDlg.id='mv';document.body.appendChild(mvDlg);
 $('#mvGrid').addEventListener('click',e=>{const b=e.target.closest('.mv-card');if(!b)return;const m=MOVIES[+b.dataset.i];
- mvDlg.innerHTML=`<h3>${esc(m.t)}</h3><p class="mv-meta">${m.y} · Directed by ${esc(m.d)} · ${esc(m.ko)}</p><p class="mv-desc">${esc(m.s)}</p>
+ mvDlg.innerHTML=`<img class="mv-pic" src="${IMG+m.img}" alt="" referrerpolicy="no-referrer" onerror="this.remove()"><h3>${esc(m.t)}</h3><p class="mv-meta">${m.y} · Directed by ${esc(m.d)} · ${esc(m.ko)}</p><p class="mv-desc">${esc(m.s)}</p>
   <div class="mv-btns"><a class="prime" href="${m.p}" target="_blank" rel="noopener noreferrer">▶ Watch on Prime Video</a><a class="coupang" href="${m.c2}" target="_blank" rel="noopener noreferrer">▶ Watch on Coupang Play</a></div>
   <button class="btn ghost mv-close" type="button">Close</button>`;mvDlg.showModal()});
 mvDlg.addEventListener('click',e=>{if(e.target===mvDlg||e.target.closest('.mv-close'))mvDlg.close()});
