@@ -9,6 +9,7 @@ const COLORS=['Yellow','Mint','Blue','Pink','Lilac'];
 const MEMBER_TTL=30*864e5, ADMIN_TTL=12*36e5, WINDOW=6e5, MAX_FAILS=5;
 
 const MAX_RAW=1200000, MAX_B64=1600000;   // one file: 1.2 MB (stored as base64 text in D1, row limit is 2 MB)
+const MAX_FILES_TOTAL=280*1048576;   // ~375 MB once stored as base64
 const RX=['\u{1F44D}','\u2764\uFE0F','\u{1F602}','\u{1F62E}','\u{1F622}','\u{1F389}'];   // allowed reactions
 
 // Upgrades an existing database in place the first time the API runs (no manual SQL needed).
@@ -203,10 +204,11 @@ export async function onRequest(ctx){
       const mime=head.startsWith('\x89PNG')?'image/png':(head.charCodeAt(0)===255&&head.charCodeAt(1)===216)?'image/jpeg':head.startsWith('GIF8')?'image/gif':(head.slice(0,4)==='RIFF'&&head.slice(8,12)==='WEBP')?'image/webp':'application/octet-stream';
       const name=String(sp.get('name')||'file').replace(/[\\/\x00-\x1f<>:"|?*]/g,'').trim().slice(0,100)||'file';
       const img=mime.startsWith('image/'),dim=k=>{const n=parseInt(sp.get(k)||'0',10);return img&&n>0&&n<=10000?n:0};
+      const used=await env.DB.prepare('SELECT COALESCE(SUM(size),0) AS n FROM files').first();   // keep room in the free 500 MB database so chat never stops working
+      if(used.n+size>MAX_FILES_TOTAL)return fail(507,'The shared file storage is full, so new uploads are paused. Messages still work. Ask the admin.');
       const id=hex(crypto.getRandomValues(new Uint8Array(12))),now=Date.now(),w=dim('w'),h=dim('h');
       await env.DB.batch([
         env.DB.prepare('INSERT INTO files(id,char_id,name,mime,size,w,h,data,ts) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,me.char,name,mime,size,w,h,b64,now),
-        env.DB.prepare('DELETE FROM files WHERE id NOT IN (SELECT id FROM files ORDER BY ts DESC LIMIT 150)'),
         env.DB.prepare('DELETE FROM files WHERE ts<? AND id NOT IN (SELECT file_id FROM chat WHERE file_id IS NOT NULL)').bind(now-36e5)]);
       return J({id,name,mime,size,w,h})}
     if((mm=p.match(/^\/files\/([a-f0-9]{24})$/))&&m==='GET'){
@@ -217,11 +219,13 @@ export async function onRequest(ctx){
     // ---------- chat (logged-in members only) ----------
     if(p==='/chat'&&m==='GET'){
       if(!me)return fail(401,'Log in to join the chat.','session');
-      const sp=new URL(req.url).searchParams,after=parseInt(sp.get('after')||'0',10)||0,since=parseInt(sp.get('since')||'0',10)||0,now=Date.now();
+      const sp=new URL(req.url).searchParams,before=parseInt(sp.get('before')||'0',10)||0,after=parseInt(sp.get('after')||'0',10)||0,since=parseInt(sp.get('since')||'0',10)||0,now=Date.now();
       const COLS='c.id,c.char_id,c.name,c.real_name,c.house,c.body,c.ts,c.nonce,c.deleted,c.file_id,c.reply_to,f.name AS fname,f.mime AS fmime,f.size AS fsize,f.w AS fw,f.h AS fh,r.name AS rname,r.body AS rbody,r.deleted AS rdel,r.file_id AS rfile';
       const JOIN='LEFT JOIN files f ON f.id=c.file_id LEFT JOIN chat r ON r.id=c.reply_to';
-      const fresh=after>0?await env.DB.prepare(`SELECT ${COLS} FROM chat c ${JOIN} WHERE c.id>? ORDER BY c.id LIMIT 200`).bind(after).all()
+      const fresh=before>0?await env.DB.prepare(`SELECT ${COLS} FROM (SELECT * FROM chat WHERE id<? ORDER BY id DESC LIMIT 100) c ${JOIN} ORDER BY c.id`).bind(before).all()
+        :after>0?await env.DB.prepare(`SELECT ${COLS} FROM chat c ${JOIN} WHERE c.id>? ORDER BY c.id LIMIT 200`).bind(after).all()
         :await env.DB.prepare(`SELECT ${COLS} FROM (SELECT * FROM chat ORDER BY id DESC LIMIT 150) c ${JOIN} ORDER BY c.id`).all();
+      let older=false;if(after===0&&fresh.results.length)older=!!await env.DB.prepare('SELECT 1 AS x FROM chat WHERE id<? LIMIT 1').bind(fresh.results[0].id).first();
       const chg=after>0&&since>0?await env.DB.prepare(`SELECT ${COLS} FROM chat c ${JOIN} WHERE c.id<=? AND c.upd>? ORDER BY c.id LIMIT 100`).bind(after,since).all():{results:[]};
       const all=[...fresh.results,...chg.results],rx={};
       if(all.length){const ids=all.map(r=>r.id),rr=await env.DB.prepare('SELECT msg_id,emoji,char_id FROM reactions WHERE msg_id>=? AND msg_id<=?').bind(Math.min(...ids),Math.max(...ids)).all();
@@ -230,7 +234,7 @@ export async function onRequest(ctx){
         file:r.deleted||!r.file_id?null:(r.fname?{id:r.file_id,name:r.fname,mime:r.fmime,size:r.fsize,w:r.fw,h:r.fh}:{id:r.file_id,gone:true}),
         reply:r.reply_to?{id:r.reply_to,name:r.rname||'',text:r.rdel?'':String(r.rbody||'').slice(0,80),deleted:!!r.rdel||!r.rname,file:!!r.rfile}:null,
         reactions:r.deleted?{}:(rx[r.id]||{})});
-      return J({messages:fresh.results.map(shape),changed:chg.results.map(shape),now})}
+      return J({messages:fresh.results.map(shape),changed:chg.results.map(shape),older,now})}
 
     if(p==='/chat'&&m==='POST'){
       if(!me)return fail(401,'Log in to join the chat.','session');
@@ -244,9 +248,6 @@ export async function onRequest(ctx){
       const r=await env.DB.prepare('INSERT INTO chat(char_id,name,real_name,house,body,ts,file_id,reply_to,nonce,deleted,upd) VALUES(?,?,?,?,?,?,?,?,?,0,?)').bind(me.char,ch[0],me.name,ch[1],text,ts,fileId,replyTo,nonce,ts).run();
       const last=r.meta?.last_row_id;
       wait(notify(env,site,{title:ch[0],body:text||'📎 Sent a file',tag:'chat',tab:'chat',cond:'char_id IS NOT NULL AND char_id<>?',args:[me.char]}).catch(()=>{}));
-      if(last>2000){const cut=last-2000;await env.DB.batch([
-        env.DB.prepare('DELETE FROM files WHERE id IN (SELECT file_id FROM chat WHERE id<=? AND file_id IS NOT NULL)').bind(cut),
-        env.DB.prepare('DELETE FROM reactions WHERE msg_id<=?').bind(cut),env.DB.prepare('DELETE FROM chat WHERE id<=?').bind(cut)])}
       return J({id:last,ts})}
 
     if((mm=p.match(/^\/chat\/(\d{1,12})\/react$/))&&m==='POST'){
