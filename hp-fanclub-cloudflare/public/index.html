@@ -297,6 +297,30 @@ dialog[open]::backdrop{animation:fadein .22s ease-out}
 .is-admin .notice .n-edit{display:block}
 .n-add{display:none;margin:8px 4px 0;border:2px dashed currentColor;background:none;color:inherit;border-radius:10px;padding:6px 12px;font:inherit;font-weight:800;cursor:pointer;opacity:.8}
 .is-admin .n-add:not([hidden]){display:inline-block}
+/* conversations + calls */
+.convbar{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 10px;margin-bottom:2px;scrollbar-width:thin}
+.cv{--c:var(--blue);position:relative;flex:none;min-height:40px;padding:4px 14px;border-radius:999px;border:2px solid var(--c);background:var(--board);color:var(--ink);font:inherit;font-weight:800;font-size:15px;white-space:nowrap;transition:background .15s,color .15s,transform .15s}
+.cv.on{background:var(--c);color:#fff}.cv:active{transform:scale(.96)}
+.cv .dot{position:absolute;top:-3px;right:-3px;width:13px;height:13px;border-radius:50%;background:#e5253b;border:2px solid var(--board)}
+.callbtns{display:flex;gap:8px;flex-wrap:wrap}.callbtns[hidden]{display:none}
+.cbtn{min-height:40px;padding:4px 14px;border-radius:999px;border:2px solid #178a4c;background:#178a4c;color:#fff;font:inherit;font-weight:800;font-size:15px}
+#callUI,#ringUI{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:rgba(8,12,18,.92);color:#fff}
+#callUI[hidden],#ringUI[hidden]{display:none}
+#callUI .stage{position:relative;width:min(960px,100vw);height:min(100dvh,720px);background:#0b0f14;border-radius:clamp(0px,2vw,18px);overflow:hidden}
+#cRemote{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+#cLocal{position:absolute;right:12px;top:12px;width:min(28%,160px);aspect-ratio:3/4;object-fit:cover;border-radius:12px;border:2px solid rgba(255,255,255,.7);background:#222;transform:scaleX(-1);z-index:2}
+#callUI.audio #cRemote,#callUI.audio #cLocal{opacity:0;pointer-events:none}
+.cavatar{position:absolute;inset:0;display:none;place-items:center;align-content:center;gap:10px;text-align:center}
+#callUI.audio .cavatar{display:grid}
+.cavatar i{font-style:normal;display:grid;place-items:center;width:110px;height:110px;border-radius:50%;background:var(--c,#2f4a7d);font-size:40px;font-weight:800;margin:0 auto}
+.cinfo{position:absolute;left:0;right:0;top:14px;text-align:center;z-index:2;text-shadow:0 2px 8px #000;pointer-events:none}
+.cinfo b{display:block;font-size:22px}.cinfo span{opacity:.85;font-weight:700}
+.cbtns{position:absolute;left:0;right:0;bottom:18px;display:flex;gap:14px;justify-content:center;z-index:3}
+.cbtns button,.ringbox button{min-width:56px;min-height:56px;padding:0 20px;border-radius:999px;border:0;background:rgba(255,255,255,.2);color:#fff;font:inherit;font-weight:800;font-size:16px;backdrop-filter:blur(6px)}
+.cbtns button.off{background:#fff;color:#111}.cbtns button.end,.ringbox .no{background:#e5253b}.ringbox .yes{background:#178a4c}
+.ringbox{display:grid;gap:14px;text-align:center;padding:28px;border-radius:20px;background:#17202b;width:min(340px,90vw);animation:dlgin .25s cubic-bezier(.22,.9,.28,1)}
+.ringbox b{font-size:24px}.ringbox .row2{display:flex;gap:12px;justify-content:center}
+@media(max-width:600px){#callUI .stage{height:100dvh;border-radius:0}}
 /* movies */
 .mv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
 .mv-card{--c:#7a1f2b;position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;min-height:190px;padding:16px;text-align:left;border:2px solid var(--ink);border-radius:14px 14px 14px 4px;color:#fff;font:inherit;overflow:hidden;background:linear-gradient(160deg,var(--c),#0d0f14 135%);transition:transform .2s cubic-bezier(.22,.9,.28,1),box-shadow .2s}
@@ -392,7 +416,10 @@ dialog[open]::backdrop{animation:fadein .22s ease-out}
       </form>
       <div class="chat" id="room" hidden>
         <div class="chatmain" id="chatMain">
-          <div class="chathead"><h2>Common room chat</h2><span class="status" id="chatStatus" style="margin:0"></span></div>
+          <div class="convbar" id="convbar" role="tablist" aria-label="Conversations"></div>
+          <div class="chathead"><h2 id="chatTitle">Common room chat</h2>
+            <span class="callbtns" id="callBtns" hidden><button type="button" class="cbtn" id="vcBtn" aria-label="Voice call">🎤 Voice call</button><button type="button" class="cbtn" id="vdBtn" aria-label="Video call">🎥 Video call</button></span>
+            <span class="status" id="chatStatus" style="margin:0"></span></div>
           <div class="msgwrap"><div class="feed" id="msgs" aria-live="polite"></div>
             <button type="button" class="tobottom" id="toBottom" aria-label="Scroll to the latest message" hidden><span id="newCount"></span><i id="downIc"></i></button></div>
           <div class="composer">
@@ -412,7 +439,7 @@ dialog[open]::backdrop{animation:fadein .22s ease-out}
           <h2 style="font-size:24px;margin-bottom:10px">Logged in as</h2>
           <div class="me-card" id="meCard"></div>
           <button class="btn ghost" id="logout" style="width:100%;margin-top:12px">Log out</button>
-          <p class="status">Everyone logged in to the common room sees these messages.</p>
+          <p class="status" id="sideNote">Everyone logged in to the common room sees these messages.</p>
         </aside>
       </div>
     </section>
@@ -731,7 +758,7 @@ $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();const err
  catch(x){err(writeErr(x))}
  finally{$('#lgBtn').disabled=false}});
 function showRoom(){const ok=!!me;syncPush();$('#loginForm').hidden=ok;$('#room').hidden=!ok;
- if(!ok)return;const c=CHAR_BY_ID[me.char];
+ if(!ok){convo='room';return}const c=CHAR_BY_ID[me.char];dmRead=store.get('hp.dmr.'+me.char,{});updConvoUI();drawConvos();
  $('#meCard').style.setProperty('--c',HOUSES[c[1]].c);
  $('#meCard').innerHTML=`<b>${esc(c[0])}</b>${esc(me.name)} · ${c[1]}`;pollChat()}
 $('#logout').addEventListener('click',async()=>{try{await api('POST','/logout',{which:'member'})}catch(e){}
@@ -810,7 +837,7 @@ const IC={clip:svg('<path d="M21 12.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l9.2-9.2a3.7 
  retry:svg('<path d="M21 12a9 9 0 11-3-6.7L21 8M21 3v5h-5"/>',18),down:svg('<path d="M6 9l6 6 6-6"/>',20)};
 const MAX_RAW=1200000,feed=$('#msgs'),ta=$('#msgIn');
 const reduced=matchMedia('(prefers-reduced-motion:reduce)').matches,coarse=matchMedia('(pointer:coarse)').matches;
-let oldestId=0,lastId=0,since=0,chatLoaded=false,polling=false,lastCid=null,lastTs=0,lastDay='',unseen=0,sel=null,replyTo=null,att=null;
+let pollGen=0,convo='room',dmLatest={},dmRead={},oldestId=0,lastId=0,since=0,chatLoaded=false,polling=false,lastCid=null,lastTs=0,lastDay='',unseen=0,sel=null,replyTo=null,att=null;
 const rows=new Map(),data=new Map(),blobs=new Map(),pendLoads=new Map();
 const atBottom=()=>feed.scrollHeight-feed.scrollTop-feed.clientHeight<90;
 const toBottom=(smooth)=>feed.scrollTo({top:feed.scrollHeight,behavior:smooth&&!reduced?'smooth':'auto'});
@@ -823,7 +850,7 @@ const rid=()=>Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>(b%36).toS
 const houseColor=h=>(HOUSES[h]||{c:'#777'}).c;
 const rowKey=row=>row.dataset.id.startsWith('n:')?row.dataset.id:+row.dataset.id;
 
-function resetFeed(){feed.innerHTML='';oldestId=0;rows.clear();data.clear();lastId=0;since=0;chatLoaded=false;lastCid=null;lastTs=0;lastDay='';unseen=0;sel=null;clearReply();clearAtt();updPill()}
+function resetFeed(){feed.innerHTML='';oldestId=0;pollGen++;rows.clear();data.clear();lastId=0;since=0;chatLoaded=false;lastCid=null;lastTs=0;lastDay='';unseen=0;sel=null;clearReply();clearAtt();updPill()}
 
 /* ----- message markup ----- */
 function inner(m,first){const mine=me&&m.cid===me.char;
@@ -873,7 +900,8 @@ function setOlder(show){let b=feed.querySelector('.older');
  if(!b&&show){b=document.createElement('button');b.type='button';b.className='older';b.textContent='Load older messages';b.addEventListener('click',loadOlder);feed.prepend(b)}
  if(b){b.hidden=!show;b.disabled=false;b.textContent='Load older messages'}}
 async function loadOlder(){const b=feed.querySelector('.older');if(!b||!oldestId)return;b.disabled=true;b.textContent='Loading…';
- try{const j=await api('GET','/chat?before='+oldestId),msgs=j.messages.filter(m=>!rows.has(m.id));
+ try{const cv=convo,j=await api('GET','/chat?before='+oldestId+(convo!=='room'?'&with='+convo:'')),msgs=j.messages.filter(m=>!rows.has(m.id));
+  if(cv!==convo)return;
   const save=[lastCid,lastTs,lastDay];lastCid=null;lastTs=0;lastDay='';const frag=document.createDocumentFragment();
   for(const m of msgs){const row=makeRow(m,frag);row.dataset.id=m.id;rows.set(m.id,row);data.set(m.id,m);row.classList.toggle('deleted',!!m.deleted);hydrate(row)}
   [lastCid,lastTs,lastDay]=save;
@@ -883,13 +911,16 @@ async function loadOlder(){const b=feed.querySelector('.older');if(!b||!oldestId
   setOlder(!!j.older&&msgs.length>0)}
  catch(e){b.disabled=false;b.textContent='Load older messages';toast(writeErr(e))}}
 function updPill(){const pill=$('#toBottom');pill.hidden=atBottom();$('#newCount').textContent=unseen>0?unseen:''}
-async function pollChat(){if(polling||!me)return;polling=true;
- try{const j=await api('GET',`/chat?after=${lastId}&since=${since}`),first=!chatLoaded,stick=atBottom()||first;chatLoaded=true;since=j.now-5000;let added=0;
+async function pollChat(){if(polling||!me)return;polling=true;const gen=pollGen;
+ try{const j=await api('GET',`/chat?after=${lastId}&since=${since}${convo!=='room'?'&with='+convo:''}`);
+  if(gen!==pollGen){polling=false;pollChat();return}   // switched conversation while waiting: drop this answer
+  dmLatest=j.dms||{};markRead();drawConvos();handleIncoming(j.incoming);
+  const first=!chatLoaded,stick=atBottom()||first;chatLoaded=true;since=j.now-5000;let added=0;
   for(const m of j.messages){const mine=m.cid===me.char;
    if(addMsg(m,!first&&!mine)){added++;if(!mine&&!first&&!stick)unseen++}if(m.id>lastId)lastId=m.id}
   for(const m of j.changed){const row=rows.get(m.id);if(row){data.set(m.id,m);patch(row,m)}}
   trim();
-  if(first&&!j.messages.length)feed.innerHTML='<div class="emptyfeed">No messages yet. Say hello!</div>';
+  if(first&&!j.messages.length)feed.innerHTML='<div class="emptyfeed">'+(convo==='room'?'No messages yet. Say hello!':'No private messages yet. Say hello!')+'</div>';
   if(first&&j.messages.length){oldestId=j.messages[0].id;setOlder(!!j.older)}
   if(first)toBottom(false);else if(added&&stick)toBottom(true);
   updPill();status('Live')}
@@ -992,13 +1023,98 @@ function sendMsg(){if(!me||$('#sendBtn').disabled)return;const text=ta.value.tri
  const c=CHAR_BY_ID[me.char],nonce=rid(),a=att&&att.fileId?att:null;
  const m={id:'n:'+nonce,cid:me.char,name:c[0],real:me.name,house:c[1],text,ts:Date.now(),nonce,deleted:false,pending:true,reactions:{},
   file:a?{id:a.fileId,name:a.name,mime:a.mime,size:a.size,w:a.w,h:a.h}:null,reply:replyTo?{id:replyTo.id,name:replyTo.name,text:replyTo.text,deleted:false,file:replyTo.file}:null};
- const body={text,fileId:a?a.fileId:null,replyTo:replyTo?replyTo.id:null,nonce};
+ const body={text,fileId:a?a.fileId:null,replyTo:replyTo?replyTo.id:null,nonce,to:convo!=='room'?convo:undefined};
  ta.value='';grow();att=null;$('#fileIn').value='';replyTo=null;renderChips();select(null);
  const row=makeRow(m);row.dataset.id=m.id;row._body=body;rows.set(m.id,row);data.set(m.id,m);row.classList.add('pend');hydrate(row);
  unseen=0;animateIn(row,true);toBottom(true);updPill();ta.focus();deliver(m,row)}
 $('#sendForm').addEventListener('submit',e=>{e.preventDefault();sendMsg()});
 
 $('#attachBtn').innerHTML=IC.clip;$('#emojiBtn').innerHTML=IC.smile;$('#sendBtn').innerHTML=IC.send;$('#downIc').innerHTML=IC.down;
+
+
+/* ---------- private messages (DM) ---------- */
+function markRead(){if(me&&convo!=='room'&&!$('#chat').hidden&&!document.hidden&&dmLatest[convo]>(dmRead[convo]||0)){dmRead[convo]=dmLatest[convo];store.set('hp.dmr.'+me.char,dmRead)}}
+function drawConvos(){const el=$('#convbar');if(!el||!me)return;
+ const peers=CHARS.map(c=>cid(c[0])).filter(c=>claimed.has(c)&&c!==me.char&&CHAR_BY_ID[c]);
+ const unread=p=>(dmLatest[p]||0)>(dmRead[p]||0);
+ el.innerHTML=`<button type="button" class="cv${convo==='room'?' on':''}" role="tab" aria-selected="${convo==='room'}" data-c="room">💬 Common room</button>`+
+  peers.map(p=>`<button type="button" class="cv${convo===p?' on':''}" role="tab" aria-selected="${convo===p}" data-c="${p}" style="--c:${houseColor(CHAR_BY_ID[p][1])}" title="${esc(castMap[p]||'')}">✉️ ${esc(CHAR_BY_ID[p][0])}${unread(p)&&convo!==p?'<i class="dot" aria-label="New messages"></i>':''}</button>`).join('')}
+function updConvoUI(){const dm=convo!=='room',c=dm&&CHAR_BY_ID[convo];
+ $('#chatTitle').textContent=dm?'Private chat · '+(c?c[0]:''):'Common room chat';$('#callBtns').hidden=!dm;
+ $('#sideNote').textContent=dm?'Only you and '+(c?c[0]:'this member')+' can see this conversation.':'Everyone logged in to the common room sees these messages.';
+ ta.placeholder=dm?'Private message':'Message'}
+function openConvo(id){if(id===convo||!me)return;convo=id;resetFeed();clearReply();clearAtt();updConvoUI();drawConvos();pollChat();markRead()}
+$('#convbar').addEventListener('click',e=>{const b=e.target.closest('.cv');if(b)openConvo(b.dataset.c)});
+
+/* ---------- voice & video calls (WebRTC, 1-to-1) ---------- */
+const RING=45000;let call=null,ring=null,ringTick=null,actx=null;
+const callUI=document.createElement('div');callUI.id='callUI';callUI.hidden=true;callUI.setAttribute('role','dialog');callUI.setAttribute('aria-label','Call');
+callUI.innerHTML='<div class="stage"><video id="cRemote" autoplay playsinline></video><div class="cavatar"><i id="cInit"></i></div><video id="cLocal" autoplay playsinline muted></video><div class="cinfo"><b id="cName"></b><span id="cState"></span></div><div class="cbtns"><button type="button" id="cMute" aria-label="Mute microphone">🎤</button><button type="button" id="cCam" aria-label="Turn camera off">📷</button><button type="button" class="end" id="cEnd" aria-label="End call">📞 End</button></div></div>';
+const ringUI=document.createElement('div');ringUI.id='ringUI';ringUI.hidden=true;ringUI.setAttribute('role','alertdialog');ringUI.setAttribute('aria-label','Incoming call');
+ringUI.innerHTML='<div class="ringbox"><b id="rName"></b><span id="rKind"></span><div class="row2"><button type="button" class="no" id="rNo">Decline</button><button type="button" class="yes" id="rYes">Accept</button></div></div>';
+document.body.append(callUI,ringUI);
+const cState=t=>{$('#cState').textContent=t};
+const iceWait=(pc,ms=3500)=>new Promise(res=>{if(pc.iceGatheringState==='complete')return res();let t;const done=()=>{clearTimeout(t);pc.removeEventListener('icegatheringstatechange',chk);res()},chk=()=>{if(pc.iceGatheringState==='complete')done()};t=setTimeout(done,ms);pc.addEventListener('icegatheringstatechange',chk)});
+async function getMedia(kind){
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.RTCPeerConnection)throw new Error('This browser cannot make calls (it needs https and microphone access).');
+ try{return await navigator.mediaDevices.getUserMedia({audio:true,video:kind==='video'?{width:{ideal:640},height:{ideal:480},facingMode:'user'}:false})}
+ catch(e){const v=kind==='video'?' and camera':'';throw new Error(e.name==='NotAllowedError'?'Allow microphone'+v+' access in your browser to make calls.':e.name==='NotFoundError'?'No microphone'+v.replace(' and camera','/camera')+' found on this device.':'Could not start the microphone'+v+'.')}}
+function showCallUI(peer,kind,stream){const c=CHAR_BY_ID[peer]||['?','Gryffindor'];callUI.classList.toggle('audio',kind!=='video');callUI.style.setProperty('--c',houseColor(c[1]));
+ $('#cName').textContent=c[0];$('#cInit').textContent=initials(c[0]);$('#cLocal').srcObject=stream;$('#cLocal').hidden=kind!=='video';
+ $('#cCam').hidden=kind!=='video';$('#cMute').classList.remove('off');$('#cCam').classList.remove('off');$('#cMute').textContent='🎤';$('#cCam').textContent='📷';callUI.hidden=false}
+function wirePC(c,ice){const pc=new RTCPeerConnection({iceServers:ice});c.pc=pc;
+ c.stream.getTracks().forEach(t=>pc.addTrack(t,c.stream));
+ pc.ontrack=e=>{const v=$('#cRemote');v.srcObject=e.streams[0]||new MediaStream([e.track]);v.play().catch(()=>{})};
+ pc.onconnectionstatechange=()=>{if(call!==c)return;const st=pc.connectionState;
+  if(st==='connected'){clearTimeout(c.dropT);if(!c.t0){c.t0=Date.now();c.timer=setInterval(()=>{const s=Math.floor((Date.now()-c.t0)/1000);cState(String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'))},500)}}
+  else if(st==='disconnected'){cState('Reconnecting…');clearTimeout(c.dropT);c.dropT=setTimeout(()=>{if(call===c&&pc.connectionState!=='connected'){endCall(true);toast('The call dropped.')}},9000)}
+  else if(st==='failed'){endCall(true);toast('Could not connect the call. A strict network may need a TURN server (see README).')}}}
+function endCall(tell){const c=call;if(!c)return;call=null;clearInterval(c.poll);clearInterval(c.timer);clearTimeout(c.dropT);
+ try{c.stream&&c.stream.getTracks().forEach(t=>t.stop())}catch(e){}try{c.pc&&c.pc.close()}catch(e){}
+ $('#cRemote').srcObject=null;$('#cLocal').srcObject=null;callUI.hidden=true;
+ if(tell&&c.id)api('POST','/call/'+c.id+'/end',{}).catch(()=>{});c.canceled=true}
+async function pollCall(c){if(c.busy||!c.id||call!==c)return;c.busy=true;
+ try{const j=await api('GET','/call/'+c.id);if(call!==c)return;
+  if(c.role==='caller'&&j.state==='active'&&j.answer&&!c.gotAnswer){c.gotAnswer=true;cState('Connecting…');await c.pc.setRemoteDescription({type:'answer',sdp:j.answer})}
+  if(['ended','declined','missed','cancelled'].includes(j.state)){endCall(false);toast({declined:j.name+' declined the call.',missed:j.name+' did not answer.',cancelled:'Call cancelled.',ended:'Call ended.'}[j.state])}}
+ catch(e){if(call===c&&e.status===404){endCall(false);toast('Call ended.')}}
+ finally{c.busy=false}}
+function beginPolling(c){c.poll=setInterval(()=>pollCall(c),1200)}
+async function startCall(kind){if(!me||convo==='room')return;if(call||ring){toast('Finish your current call first.');return}
+ const peer=convo;let stream;try{stream=await getMedia(kind)}catch(e){toast(e.message);return}
+ const c=call={role:'caller',peer,kind,stream,id:null,pc:null};showCallUI(peer,kind,stream);cState('Calling…');
+ try{const {iceServers}=await api('GET','/call/ice');if(call!==c)return;wirePC(c,iceServers);
+  await c.pc.setLocalDescription(await c.pc.createOffer());await iceWait(c.pc);if(call!==c)return;
+  const r=await api('POST','/call',{to:peer,kind,sdp:c.pc.localDescription.sdp});c.id=r.id;
+  if(call!==c){api('POST','/call/'+r.id+'/end',{}).catch(()=>{});return}
+  cState('Ringing…');beginPolling(c)}
+ catch(e){if(call===c){endCall(false);toast(writeErr(e))}}}
+async function acceptCall(){const inc=ring;if(!inc)return;stopRing();
+ let stream;try{stream=await getMedia(inc.kind)}catch(e){api('POST','/call/'+inc.id+'/end',{}).catch(()=>{});toast(e.message);return}
+ const c=call={role:'callee',peer:inc.from,kind:inc.kind,stream,id:inc.id,pc:null};showCallUI(inc.from,inc.kind,stream);cState('Connecting…');
+ try{const [{iceServers},info]=await Promise.all([api('GET','/call/ice'),api('GET','/call/'+inc.id)]);if(call!==c)return;
+  if(info.state!=='ringing')throw Object.assign(new Error('That call is no longer ringing.'),{status:409});
+  wirePC(c,iceServers);await c.pc.setRemoteDescription({type:'offer',sdp:info.offer});
+  await c.pc.setLocalDescription(await c.pc.createAnswer());await iceWait(c.pc);if(call!==c)return;
+  await api('POST','/call/'+inc.id+'/answer',{sdp:c.pc.localDescription.sdp});beginPolling(c)}
+ catch(e){if(call===c){endCall(false);toast(writeErr(e))}}}
+function declineCall(){const inc=ring;stopRing();if(inc)api('POST','/call/'+inc.id+'/end',{}).catch(()=>{})}
+function beep(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();
+ [0,.25].forEach((d,i)=>{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=i?520:440;g.gain.value=.08;o.connect(g);g.connect(actx.destination);o.start(actx.currentTime+d);o.stop(actx.currentTime+d+.18)})}catch(e){}}
+function stopRing(){clearInterval(ringTick);ring=null;ringUI.hidden=true}
+function handleIncoming(inc){
+ if(!inc){if(ring)stopRing();return}
+ if(call||(ring&&ring.id===inc.id))return;
+ ring=inc;$('#rName').textContent=inc.name;$('#rKind').textContent=inc.kind==='video'?'🎥 Incoming video call':'📞 Incoming voice call';ringUI.hidden=false;
+ beep();clearInterval(ringTick);ringTick=setInterval(()=>{if(Date.now()-inc.created>RING)stopRing();else beep()},2000)}
+$('#rYes').addEventListener('click',acceptCall);$('#rNo').addEventListener('click',declineCall);
+$('#vcBtn').addEventListener('click',()=>startCall('audio'));$('#vdBtn').addEventListener('click',()=>startCall('video'));
+$('#cEnd').addEventListener('click',()=>endCall(true));
+$('#cMute').addEventListener('click',e=>{if(!call)return;const t=call.stream.getAudioTracks()[0];if(!t)return;t.enabled=!t.enabled;e.currentTarget.classList.toggle('off',!t.enabled);e.currentTarget.textContent=t.enabled?'🎤':'🔇'});
+$('#cCam').addEventListener('click',e=>{if(!call)return;const t=call.stream.getVideoTracks()[0];if(!t)return;t.enabled=!t.enabled;e.currentTarget.classList.toggle('off',!t.enabled);e.currentTarget.textContent=t.enabled?'📷':'🚫'});
+// the chat poll reports incoming calls while the chat tab is open; this slower check covers every other tab
+setInterval(()=>{if(me&&!document.hidden&&$('#chat').hidden&&!call)api('GET','/call/poll').then(j=>handleIncoming(j.incoming)).catch(()=>{})},4000);
+addEventListener('pagehide',()=>{if(call&&call.id)try{fetch('/api/call/'+call.id+'/end',{method:'POST',keepalive:true,headers:{'content-type':'application/json','x-member':tok.m||''},body:'{}'})}catch(e){}});
 
 /* ---------- start ---------- */
 chatReady=true;

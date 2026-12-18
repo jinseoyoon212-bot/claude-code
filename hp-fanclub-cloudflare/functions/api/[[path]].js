@@ -16,13 +16,15 @@ const RX=['\u{1F44D}','\u2764\uFE0F','\u{1F602}','\u{1F62E}','\u{1F622}','\u{1F3
 let schemaReady=null;
 function ensureSchema(env){return schemaReady??=(async()=>{
   const cols=(await env.DB.prepare('PRAGMA table_info(chat)').all()).results.map(c=>c.name);
-  const add=[['file_id','TEXT'],['reply_to','INTEGER'],['nonce','TEXT'],['deleted','INTEGER NOT NULL DEFAULT 0'],['upd','INTEGER NOT NULL DEFAULT 0']].filter(([n])=>!cols.includes(n));
+  const add=[['file_id','TEXT'],['reply_to','INTEGER'],['nonce','TEXT'],['deleted','INTEGER NOT NULL DEFAULT 0'],['upd','INTEGER NOT NULL DEFAULT 0'],['to_char','TEXT']].filter(([n])=>!cols.includes(n));
   await env.DB.batch([
     env.DB.prepare('CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, char_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, w INTEGER NOT NULL DEFAULT 0, h INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL, ts INTEGER NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS reactions(msg_id INTEGER NOT NULL, char_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY(msg_id,char_id,emoji))'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS push_subs(endpoint TEXT PRIMARY KEY, char_id TEXT, ts INTEGER NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS pushq(id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, tag TEXT NOT NULL, tab TEXT NOT NULL, ts INTEGER NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS calls(id TEXT PRIMARY KEY, caller TEXT NOT NULL, callee TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, offer TEXT NOT NULL, answer TEXT, created INTEGER NOT NULL, ts INTEGER NOT NULL)'),
     ...add.map(([n,t])=>env.DB.prepare(`ALTER TABLE chat ADD COLUMN ${n} ${t}`))]);
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_chat_to ON chat(to_char)').run();
 })().catch(e=>{schemaReady=null;throw e})}
 
 const enc=new TextEncoder();
@@ -72,16 +74,29 @@ async function vapidHeader(env,endpoint,site){const v=await getVapid(env),part=o
   const sig=new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},v.key,enc.encode(unsigned)));
   return `vapid t=${unsigned}.${ub(sig)}, k=${v.pub}`}
 // Queue a notification for matching devices, then wake them up. cond = SQL on push_subs.
-async function notify(env,site,{title,body,tag,tab,cond='1=1',args=[]}){
+async function notify(env,site,{title,body,tag,tab,cond='1=1',args=[],ttl='86400'}){
   const subs=(await env.DB.prepare(`SELECT endpoint FROM push_subs WHERE ${cond} LIMIT 40`).bind(...args).all()).results;
   if(!subs.length)return;const now=Date.now();
   await env.DB.batch(subs.map(s=>env.DB.prepare('INSERT INTO pushq(endpoint,title,body,tag,tab,ts) VALUES(?,?,?,?,?,?)').bind(s.endpoint,title.slice(0,80),body.slice(0,160),tag,tab,now)));
   const run=Promise.all(subs.map(async s=>{try{
-    const r=await fetch(s.endpoint,{method:'POST',headers:{authorization:await vapidHeader(env,s.endpoint,site),ttl:'86400',urgency:'normal'}});
+    const r=await fetch(s.endpoint,{method:'POST',headers:{authorization:await vapidHeader(env,s.endpoint,site),ttl,urgency:ttl==='30'?'high':'normal'}});
     if(r.status===404||r.status===410)await env.DB.batch([env.DB.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(s.endpoint),env.DB.prepare('DELETE FROM pushq WHERE endpoint=?').bind(s.endpoint)])
   }catch{}}));
   await run}
 /* <<< web push */
+
+/* >>> calls (WebRTC signalling over D1; media goes peer to peer) */
+const RING_MS=45000,CALL_STALE=60000;
+async function incomingCall(env,char){const r=await env.DB.prepare("SELECT id,caller,kind,created FROM calls WHERE callee=? AND state='ringing' AND created>? ORDER BY created DESC LIMIT 1").bind(char,Date.now()-RING_MS).first();
+  return r?{id:r.id,from:r.caller,name:CHARS[r.caller]?.[0]||'Someone',kind:r.kind,created:r.created}:null}
+async function iceServers(env){
+  const list=[{urls:['stun:stun.cloudflare.com:3478','stun:stun.l.google.com:19302']}];
+  try{if(env.CF_TURN_KEY_ID&&env.CF_TURN_API_TOKEN){
+      const r=await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.CF_TURN_KEY_ID}/credentials/generate`,{method:'POST',headers:{authorization:'Bearer '+env.CF_TURN_API_TOKEN,'content-type':'application/json'},body:JSON.stringify({ttl:7200})});
+      if(r.ok){const j=await r.json();if(j.iceServers)list.push(j.iceServers)}}
+    else if(env.TURN_URLS&&env.TURN_USER&&env.TURN_PASS)list.push({urls:String(env.TURN_URLS).split(',').map(x=>x.trim()).filter(Boolean),username:env.TURN_USER,credential:env.TURN_PASS})}catch{}
+  return list}
+/* <<< calls */
 
 export async function onRequest(ctx){
   const {request:req,env,params}=ctx,wait=p=>{try{ctx.waitUntil(p)}catch{}};
@@ -159,6 +174,42 @@ export async function onRequest(ctx){
       if(Math.random()<.05)await env.DB.prepare('DELETE FROM pushq WHERE ts<?').bind(Date.now()-864e5).run();
       return J({items:rows})}
 
+    // ---------- calls (members only) ----------
+    if(p.startsWith('/call')){
+      if(!me)return fail(401,'Log in to use calls.','session');
+      const now=Date.now(),nm=c=>CHARS[c]?.[0]||'Someone';
+      if(p==='/call/ice'&&m==='GET')return J({iceServers:await iceServers(env)});
+      if(p==='/call/poll'&&m==='GET')return J({incoming:await incomingCall(env,me.char)});
+      if(p==='/call'&&m==='POST'){const b=await readBody(req)||{},to=String(b.to||''),kind=b.kind==='video'?'video':'audio',sdp=String(b.sdp||'');
+        if(!CHARS[to]||to===me.char)return fail(400,'Pick another member to call.');
+        if(!/^v=0/.test(sdp)||sdp.length>16000)return fail(400,'Bad call offer.');
+        if(!await env.DB.prepare('SELECT 1 AS x FROM accounts WHERE char_id=?').bind(to).first())return fail(400,'That member has not joined the chat yet.');
+        await env.DB.prepare("UPDATE calls SET state='ended',ts=? WHERE (caller=? OR callee=?) AND state IN ('ringing','active') AND ts<?").bind(now,me.char,me.char,now-CALL_STALE).run();
+        await env.DB.prepare("UPDATE calls SET state='ended',ts=? WHERE caller=? AND state IN ('ringing','active')").bind(now,me.char).run();
+        const busy=await env.DB.prepare("SELECT 1 AS x FROM calls WHERE (callee=? OR caller=?) AND ((state='ringing' AND created>?) OR (state='active' AND ts>?)) LIMIT 1").bind(to,to,now-RING_MS,now-CALL_STALE).first();
+        if(busy)return fail(409,`${nm(to)} is busy on another call.`,'busy');
+        const id=hex(crypto.getRandomValues(new Uint8Array(12)));
+        await env.DB.prepare("INSERT INTO calls(id,caller,callee,kind,state,offer,created,ts) VALUES(?,?,?,?,'ringing',?,?,?)").bind(id,me.char,to,kind,sdp,now,now).run();
+        if(Math.random()<.05)await env.DB.prepare('DELETE FROM calls WHERE created<?').bind(now-864e5).run();
+        wait(notify(env,site,{title:(kind==='video'?'🎥 ':'📞 ')+nm(me.char)+' is calling',body:'Open the chat to answer.',tag:'call',tab:'chat',cond:'char_id=?',args:[to],ttl:'30'}).catch(()=>{}));
+        return J({id})}
+      let cm=p.match(/^\/call\/([a-f0-9]{24})(?:\/(answer|end))?$/);
+      if(cm){const row=await env.DB.prepare('SELECT * FROM calls WHERE id=?').bind(cm[1]).first();
+        if(!row||(row.caller!==me.char&&row.callee!==me.char))return fail(404,'That call is over.');
+        const isCaller=row.caller===me.char;let state=row.state;
+        if(state==='ringing'&&row.created<now-RING_MS){state='missed';await env.DB.prepare("UPDATE calls SET state='missed',ts=? WHERE id=?").bind(now,row.id).run()}
+        if(!cm[2]&&m==='GET'){if(state==='ringing'||state==='active')await env.DB.prepare('UPDATE calls SET ts=? WHERE id=?').bind(now,row.id).run();
+          return J({id:row.id,state,kind:row.kind,with:isCaller?row.callee:row.caller,name:nm(isCaller?row.callee:row.caller),offer:isCaller?undefined:row.offer,answer:isCaller?row.answer:undefined})}
+        if(cm[2]==='answer'&&m==='POST'){if(isCaller)return fail(403,'Only the person being called can answer.');
+          if(state!=='ringing')return fail(409,'That call is no longer ringing.');
+          const b=await readBody(req)||{},sdp=String(b.sdp||'');if(!/^v=0/.test(sdp)||sdp.length>16000)return fail(400,'Bad call answer.');
+          await env.DB.prepare("UPDATE calls SET state='active',answer=?,ts=? WHERE id=? AND state='ringing'").bind(sdp,now,row.id).run();return J({ok:true})}
+        if(cm[2]==='end'&&m==='POST'){if(state==='ringing'||state==='active'){
+            const why=state==='ringing'?(isCaller?'cancelled':'declined'):'ended';
+            await env.DB.prepare("UPDATE calls SET state=?,ts=? WHERE id=?").bind(why,now,row.id).run()}
+          return J({ok:true})}}
+      return fail(404,'Not found.')}
+
     // ---------- meetings & rules (admin only) ----------
     let mm;
     if((mm=p.match(/^\/meetings\/([a-z0-9]{1,20})$/))){
@@ -219,14 +270,17 @@ export async function onRequest(ctx){
     // ---------- chat (logged-in members only) ----------
     if(p==='/chat'&&m==='GET'){
       if(!me)return fail(401,'Log in to join the chat.','session');
-      const sp=new URL(req.url).searchParams,before=parseInt(sp.get('before')||'0',10)||0,after=parseInt(sp.get('after')||'0',10)||0,since=parseInt(sp.get('since')||'0',10)||0,now=Date.now();
+      const sp=new URL(req.url).searchParams,peer=CHARS[sp.get('with')]&&sp.get('with')!==me.char?sp.get('with'):null,before=parseInt(sp.get('before')||'0',10)||0,after=parseInt(sp.get('after')||'0',10)||0,since=parseInt(sp.get('since')||'0',10)||0,now=Date.now();
       const COLS='c.id,c.char_id,c.name,c.real_name,c.house,c.body,c.ts,c.nonce,c.deleted,c.file_id,c.reply_to,f.name AS fname,f.mime AS fmime,f.size AS fsize,f.w AS fw,f.h AS fh,r.name AS rname,r.body AS rbody,r.deleted AS rdel,r.file_id AS rfile';
       const JOIN='LEFT JOIN files f ON f.id=c.file_id LEFT JOIN chat r ON r.id=c.reply_to';
-      const fresh=before>0?await env.DB.prepare(`SELECT ${COLS} FROM (SELECT * FROM chat WHERE id<? ORDER BY id DESC LIMIT 100) c ${JOIN} ORDER BY c.id`).bind(before).all()
-        :after>0?await env.DB.prepare(`SELECT ${COLS} FROM chat c ${JOIN} WHERE c.id>? ORDER BY c.id LIMIT 200`).bind(after).all()
-        :await env.DB.prepare(`SELECT ${COLS} FROM (SELECT * FROM chat ORDER BY id DESC LIMIT 150) c ${JOIN} ORDER BY c.id`).all();
-      let older=false;if(after===0&&fresh.results.length)older=!!await env.DB.prepare('SELECT 1 AS x FROM chat WHERE id<? LIMIT 1').bind(fresh.results[0].id).first();
-      const chg=after>0&&since>0?await env.DB.prepare(`SELECT ${COLS} FROM chat c ${JOIN} WHERE c.id<=? AND c.upd>? ORDER BY c.id LIMIT 100`).bind(after,since).all():{results:[]};
+      // which conversation: the common room (to_char IS NULL) or a private thread with one member
+      const TH=peer?'((c.char_id=? AND c.to_char=?) OR (c.char_id=? AND c.to_char=?))':'c.to_char IS NULL',THA=peer?[me.char,peer,peer,me.char]:[];
+      const THR=peer?'((char_id=? AND to_char=?) OR (char_id=? AND to_char=?))':'to_char IS NULL';
+      const fresh=before>0?await env.DB.prepare(`SELECT ${COLS} FROM (SELECT * FROM chat WHERE id<? AND ${THR} ORDER BY id DESC LIMIT 100) c ${JOIN} ORDER BY c.id`).bind(before,...THA).all()
+        :after>0?await env.DB.prepare(`SELECT ${COLS} FROM chat c ${JOIN} WHERE c.id>? AND ${TH} ORDER BY c.id LIMIT 200`).bind(after,...THA).all()
+        :await env.DB.prepare(`SELECT ${COLS} FROM (SELECT * FROM chat WHERE ${THR} ORDER BY id DESC LIMIT 150) c ${JOIN} ORDER BY c.id`).bind(...THA).all();
+      let older=false;if(after===0&&fresh.results.length)older=!!await env.DB.prepare(`SELECT 1 AS x FROM chat WHERE id<? AND ${THR} LIMIT 1`).bind(fresh.results[0].id,...THA).first();
+      const chg=after>0&&since>0?await env.DB.prepare(`SELECT ${COLS} FROM chat c ${JOIN} WHERE c.id<=? AND c.upd>? AND ${TH} ORDER BY c.id LIMIT 100`).bind(after,since,...THA).all():{results:[]};
       const all=[...fresh.results,...chg.results],rx={};
       if(all.length){const ids=all.map(r=>r.id),rr=await env.DB.prepare('SELECT msg_id,emoji,char_id FROM reactions WHERE msg_id>=? AND msg_id<=?').bind(Math.min(...ids),Math.max(...ids)).all();
         for(const x of rr.results)((rx[x.msg_id]??={})[x.emoji]??=[]).push(x.char_id)}
@@ -234,7 +288,8 @@ export async function onRequest(ctx){
         file:r.deleted||!r.file_id?null:(r.fname?{id:r.file_id,name:r.fname,mime:r.fmime,size:r.fsize,w:r.fw,h:r.fh}:{id:r.file_id,gone:true}),
         reply:r.reply_to?{id:r.reply_to,name:r.rname||'',text:r.rdel?'':String(r.rbody||'').slice(0,80),deleted:!!r.rdel||!r.rname,file:!!r.rfile}:null,
         reactions:r.deleted?{}:(rx[r.id]||{})});
-      return J({messages:fresh.results.map(shape),changed:chg.results.map(shape),older,now})}
+      const dm=await env.DB.prepare('SELECT char_id AS p,MAX(id) AS id FROM chat WHERE to_char=? GROUP BY char_id').bind(me.char).all();
+      return J({messages:fresh.results.map(shape),changed:chg.results.map(shape),older,now,dms:Object.fromEntries(dm.results.map(r=>[r.p,r.id])),incoming:await incomingCall(env,me.char)})}
 
     if(p==='/chat'&&m==='POST'){
       if(!me)return fail(401,'Log in to join the chat.','session');
@@ -243,17 +298,21 @@ export async function onRequest(ctx){
         if(!await env.DB.prepare('SELECT 1 AS x FROM files WHERE id=? AND char_id=?').bind(fileId,me.char).first())return fail(400,'That upload expired. Attach the file again.');
         if(await env.DB.prepare('SELECT 1 AS x FROM chat WHERE file_id=?').bind(fileId).first())return fail(400,'That file was already sent.')}
       if(!text&&!fileId)return fail(400,'Write a message first.');
-      const rid=parseInt(b.replyTo,10);if(rid>0&&await env.DB.prepare('SELECT 1 AS x FROM chat WHERE id=?').bind(rid).first())replyTo=rid;
+      let to=null;if(b.to){to=String(b.to);if(!CHARS[to]||to===me.char)return fail(400,'Pick another member.');
+        if(!await env.DB.prepare('SELECT 1 AS x FROM accounts WHERE char_id=?').bind(to).first())return fail(400,'That member has not joined the chat yet.')}
+      const rid=parseInt(b.replyTo,10);if(rid>0){const rr=await env.DB.prepare('SELECT char_id,to_char FROM chat WHERE id=?').bind(rid).first();
+        if(rr&&(to?((rr.char_id===me.char&&rr.to_char===to)||(rr.char_id===to&&rr.to_char===me.char)):rr.to_char===null))replyTo=rid}
       const nonce=/^[a-z0-9]{6,40}$/.test(String(b.nonce||''))?String(b.nonce):null,ch=CHARS[me.char],ts=Date.now();
-      const r=await env.DB.prepare('INSERT INTO chat(char_id,name,real_name,house,body,ts,file_id,reply_to,nonce,deleted,upd) VALUES(?,?,?,?,?,?,?,?,?,0,?)').bind(me.char,ch[0],me.name,ch[1],text,ts,fileId,replyTo,nonce,ts).run();
+      const r=await env.DB.prepare('INSERT INTO chat(char_id,name,real_name,house,body,ts,file_id,reply_to,nonce,deleted,upd,to_char) VALUES(?,?,?,?,?,?,?,?,?,0,?,?)').bind(me.char,ch[0],me.name,ch[1],text,ts,fileId,replyTo,nonce,ts,to).run();
       const last=r.meta?.last_row_id;
-      wait(notify(env,site,{title:ch[0],body:text||'📎 Sent a file',tag:'chat',tab:'chat',cond:'char_id IS NOT NULL AND char_id<>?',args:[me.char]}).catch(()=>{}));
+      wait(notify(env,site,to?{title:'✉️ '+ch[0],body:text||'📎 Sent a file',tag:'dm-'+me.char,tab:'chat',cond:'char_id=?',args:[to]}
+        :{title:ch[0],body:text||'📎 Sent a file',tag:'chat',tab:'chat',cond:'char_id IS NOT NULL AND char_id<>?',args:[me.char]}).catch(()=>{}));
       return J({id:last,ts})}
 
     if((mm=p.match(/^\/chat\/(\d{1,12})\/react$/))&&m==='POST'){
       if(!me)return fail(401,'Log in to join the chat.','session');
       const id=+mm[1],b=await readBody(req)||{};if(!RX.includes(b.emoji))return fail(400,'Unknown reaction.');
-      const row=await env.DB.prepare('SELECT deleted FROM chat WHERE id=?').bind(id).first();if(!row||row.deleted)return fail(404,'That message is gone.');
+      const row=await env.DB.prepare('SELECT deleted,char_id,to_char FROM chat WHERE id=?').bind(id).first();if(!row||row.deleted||(row.to_char&&row.to_char!==me.char&&row.char_id!==me.char))return fail(404,'That message is gone.');
       const had=await env.DB.prepare('SELECT 1 AS x FROM reactions WHERE msg_id=? AND char_id=? AND emoji=?').bind(id,me.char,b.emoji).first();
       await env.DB.batch([had?env.DB.prepare('DELETE FROM reactions WHERE msg_id=? AND char_id=? AND emoji=?').bind(id,me.char,b.emoji)
         :env.DB.prepare('INSERT INTO reactions(msg_id,char_id,emoji) VALUES(?,?,?)').bind(id,me.char,b.emoji),
